@@ -8,6 +8,8 @@ readme = "README.md"
 publish = false
 
 [dependencies]
+# The GUI view is plain egui, so it can be tested without a window on any OS.
+egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
 # Self-update: release parsing, checksum, signature and zip handling. All pure Rust; only the
 # HTTPS transport is Windows-specific (see below).
 serde_json = "1"
@@ -27,15 +29,31 @@ windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Devices_FunctionDiscovery",
     "Win32_Media_Audio",
+    "Win32_Security",
+    "Win32_System_Threading",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Console",
 ] }
+
+# GUI (src/gui): egui in a native window plus a tray icon. All MIT OR Apache-2.0.
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+tray-icon = { version = "0.28", default-features = false }
 
 # On Linux the same poller can talk to /dev/hidrawN, which lets the detection be tested
 # against real hardware without a Windows machine.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", default-features = false }
+
+[[bin]]
+name = "headset-aware-audio-switcher-gui"
+path = "src/gui/main.rs"
 
 [profile.release]
 opt-level = "s"

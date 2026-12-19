@@ -1,0 +1,372 @@
+//! The watcher: turns headset, device and user events into [`Switcher`] calls and publishes a
+//! [`Status`] snapshot that a user interface can show.
+//!
+//! [`Core`] is plain logic (tested with a fake audio system on any OS). On Windows, [`start`]
+//! wires it to the real audio system and the HID poller on background threads; both the CLI
+//! `run` command and the GUI use it.
+
+use crate::event::{Command, Event};
+use crate::headset::HeadsetState;
+use crate::switcher::{AudioBackend, Device, SavedStore, Switcher};
+use std::collections::VecDeque;
+use std::fmt::Display;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::OnceLock;
+use std::time::Instant;
+
+/// How many log lines are kept for the GUI.
+pub const LOG_LINES: usize = 200;
+
+/// What a user interface shows. Replaced piecewise by the engine thread; read by cloning.
+#[derive(Debug, Clone, Default)]
+pub struct Status {
+    /// Last debounced headset state (`None` until the first poll).
+    pub headset: Option<HeadsetState>,
+    pub default_output: Option<Device>,
+    /// Id of the output restored when no headset is connected.
+    pub saved: Option<String>,
+    /// Active output devices.
+    pub devices: Vec<Device>,
+    pub adapter_present: bool,
+    pub paused: bool,
+    /// False once the engine has stopped.
+    pub running: bool,
+    pub log: VecDeque<String>,
+}
+
+pub type Shared = Arc<Mutex<Status>>;
+/// Receives every log line (already time-stamped). Called from the engine thread.
+pub type Sink = Arc<dyn Fn(&str) + Send + Sync>;
+/// Called after the status changed, e.g. to repaint a window.
+pub type Notify = Arc<dyn Fn() + Send + Sync>;
+
+pub fn lock(status: &Shared) -> MutexGuard<'_, Status> {
+    status.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+static START: OnceLock<Instant> = OnceLock::new();
+
+/// Seconds since the program started logging (the time stamp in every log line).
+pub fn elapsed_secs() -> f32 {
+    START.get_or_init(Instant::now).elapsed().as_secs_f32()
+}
+
+/// Time-stamps a message, keeps it in the status log and hands it to the sink.
+#[derive(Clone)]
+pub struct Logger {
+    status: Shared,
+    sink: Sink,
+}
+
+impl Logger {
+    pub fn new(status: Shared, sink: Sink) -> Self {
+        elapsed_secs(); // start the clock
+        Self { status, sink }
+    }
+
+    pub fn line(&self, msg: &dyn Display) {
+        let line = format!("[{:8.1}s] {msg}", elapsed_secs());
+        {
+            let mut st = lock(&self.status);
+            st.log.push_back(line.clone());
+            while st.log.len() > LOG_LINES {
+                st.log.pop_front();
+            }
+        }
+        (self.sink)(&line);
+    }
+}
+
+pub struct Core<B: AudioBackend, S: SavedStore> {
+    sw: Switcher<B, S>,
+    status: Shared,
+    notify: Notify,
+    logger: Logger,
+    last_connected: Option<bool>,
+}
+
+impl<B: AudioBackend, S: SavedStore> Core<B, S> {
+    pub fn new(backend: B, store: S, status: Shared, sink: Sink, notify: Notify) -> Self {
+        let logger = Logger::new(status.clone(), sink);
+        let for_switcher = logger.clone();
+        let sw = Switcher::new(backend, store, Box::new(move |m| for_switcher.line(m)));
+        lock(&status).running = true;
+        Self { sw, status, notify, logger, last_connected: None }
+    }
+
+    pub fn logger(&self) -> &Logger {
+        &self.logger
+    }
+
+    /// Call once before the first event.
+    pub fn init(&mut self) {
+        self.sw.init();
+        self.refresh();
+    }
+
+    /// Handle one event; returns false when the engine should stop.
+    pub fn handle(&mut self, ev: Event) -> bool {
+        match ev {
+            Event::Headset(s) => {
+                self.logger.line(&format_args!("headset: {s}"));
+                let connected = s.connected;
+                lock(&self.status).headset = Some(s);
+                // Only the connected/not-connected edge matters, not name or flag changes.
+                if self.last_connected != Some(connected) {
+                    self.last_connected = Some(connected);
+                    self.sw.on_headset(connected);
+                }
+            }
+            Event::DefaultChanged => self.sw.on_default_changed(),
+            Event::DevicesChanged => self.sw.on_devices_changed(),
+            Event::Command(Command::SetReturnDevice(id)) => self.sw.set_return_device(&id),
+            Event::Command(Command::Pause(paused)) => self.sw.set_enabled(!paused),
+            Event::Command(Command::Quit) => {
+                lock(&self.status).running = false;
+                (self.notify)();
+                return false;
+            }
+        }
+        self.refresh();
+        true
+    }
+
+    fn refresh(&self) {
+        // Ask the audio system first and take the lock afterwards: it can be slow, and the
+        // logger needs the same lock.
+        let default_output = self.sw.backend().default_render();
+        let devices = self.sw.backend().list();
+        let saved = self.sw.saved().map(str::to_string);
+        let paused = !self.sw.enabled();
+        {
+            let mut st = lock(&self.status);
+            st.adapter_present = devices.iter().any(|d| d.is_adapter);
+            st.default_output = default_output;
+            st.devices = devices;
+            st.saved = saved;
+            st.paused = paused;
+        }
+        (self.notify)();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Windows wiring
+// ---------------------------------------------------------------------------------------------
+
+#[cfg(windows)]
+pub use win::{start, EngineConfig, EngineHandle};
+
+#[cfg(windows)]
+mod win {
+    use super::*;
+    use crate::audio_win::WinAudio;
+    use crate::poller::{self, PollConfig};
+    use crate::store::FileStore;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{channel, Sender};
+    use std::thread::JoinHandle;
+
+    pub struct EngineConfig {
+        /// Output device whose name contains this text (case-insensitive) is the adapter.
+        pub adapter_name: String,
+        pub poll: PollConfig,
+    }
+
+    /// Controls a running engine. Dropping it does not stop the engine; send [`Command::Quit`].
+    pub struct EngineHandle {
+        tx: Sender<Event>,
+        status: Shared,
+        stop_poller: Arc<AtomicBool>,
+        join: Option<JoinHandle<()>>,
+    }
+
+    impl EngineHandle {
+        pub fn send(&self, command: Command) {
+            let _ = self.tx.send(Event::Command(command));
+        }
+
+        pub fn status(&self) -> Status {
+            lock(&self.status).clone()
+        }
+
+        /// Ask the engine to stop and wait for it.
+        pub fn quit(mut self) {
+            self.send(Command::Quit);
+            self.stop_poller.store(true, Ordering::Relaxed);
+            if let Some(j) = self.join.take() {
+                let _ = j.join();
+            }
+        }
+
+        /// Wait until the engine stops (it only does after `Quit`).
+        pub fn join(mut self) {
+            if let Some(j) = self.join.take() {
+                let _ = j.join();
+            }
+        }
+    }
+
+    /// Start watching. Returns once the audio services are connected, or the reason they are not.
+    pub fn start(cfg: EngineConfig, sink: Sink, notify: Notify) -> Result<EngineHandle, String> {
+        let status: Shared = Arc::new(Mutex::new(Status::default()));
+        let (tx, rx) = channel::<Event>();
+        let (ready_tx, ready_rx) = channel::<Result<(), String>>();
+        let stop_poller = Arc::new(AtomicBool::new(false));
+
+        let thread_status = status.clone();
+        let thread_tx = tx.clone();
+        let thread_stop = stop_poller.clone();
+        let join = std::thread::spawn(move || {
+            // COM objects must stay on the thread that created them.
+            let mut audio = match WinAudio::new(&cfg.adapter_name) {
+                Ok(a) => a,
+                Err(e) => return drop(ready_tx.send(Err(format!("cannot open the Windows audio services: {e}")))),
+            };
+            if let Err(e) = audio.watch(thread_tx.clone()) {
+                return drop(ready_tx.send(Err(format!("cannot watch audio device changes: {e}"))));
+            }
+            let mut core = Core::new(audio, FileStore::default_location(), thread_status, sink, notify);
+            core.init();
+
+            let poll_tx = thread_tx;
+            let poll_cfg = cfg.poll;
+            std::thread::spawn(move || {
+                poller::run(&mut crate::open_hid, &poll_cfg, &thread_stop, &mut |s| {
+                    let _ = poll_tx.send(Event::Headset(s.clone()));
+                });
+            });
+            let _ = ready_tx.send(Ok(()));
+
+            for ev in rx {
+                if !core.handle(ev) {
+                    break;
+                }
+            }
+        });
+
+        match ready_rx.recv() {
+            Ok(Ok(())) => Ok(EngineHandle { tx, status, stop_poller, join: Some(join) }),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err("the watcher stopped while starting".to_string()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{Mem, Mock};
+
+    struct Rig {
+        m: Mock,
+        mem: Mem,
+        status: Shared,
+        core: Core<Mock, Mem>,
+        notified: Arc<Mutex<u32>>,
+        printed: Arc<Mutex<Vec<String>>>,
+    }
+
+    fn rig() -> Rig {
+        let m = Mock::default();
+        m.add("tv", false);
+        m.add("monitor", false);
+        m.windows_sets_default("tv");
+        let mem = Mem::default();
+        let status: Shared = Arc::new(Mutex::new(Status::default()));
+        let notified = Arc::new(Mutex::new(0));
+        let printed = Arc::new(Mutex::new(Vec::new()));
+        let (n, p) = (notified.clone(), printed.clone());
+        let mut core = Core::new(
+            m.clone(),
+            mem.clone(),
+            status.clone(),
+            Arc::new(move |l| p.lock().unwrap().push(l.to_string())),
+            Arc::new(move || *n.lock().unwrap() += 1),
+        );
+        core.init();
+        Rig { m, mem, status, core, notified, printed }
+    }
+
+    fn headset(connected: bool) -> Event {
+        let mut s = HeadsetState::unreadable();
+        s.readable = true;
+        s.connected = connected;
+        s.name = "PULSE Elite".into();
+        Event::Headset(s)
+    }
+
+    #[test]
+    fn status_follows_the_headset_and_the_default_output() {
+        let mut r = rig();
+        assert!(lock(&r.status).running);
+        assert_eq!(lock(&r.status).default_output.as_ref().map(|d| d.id.as_str()), Some("tv"));
+        assert_eq!(lock(&r.status).saved.as_deref(), Some("tv"));
+        assert!(!lock(&r.status).adapter_present);
+
+        r.m.add("ps", true);
+        r.core.handle(Event::DevicesChanged);
+        assert!(lock(&r.status).adapter_present);
+
+        r.core.handle(headset(true));
+        let st = lock(&r.status).clone();
+        assert!(st.headset.as_ref().unwrap().connected);
+        assert_eq!(st.default_output.unwrap().id, "ps");
+
+        r.core.handle(headset(false));
+        assert_eq!(lock(&r.status).default_output.as_ref().unwrap().id, "tv");
+        assert_eq!(r.m.current().as_deref(), Some("tv"));
+    }
+
+    #[test]
+    fn commands_reach_the_switcher() {
+        let mut r = rig();
+        r.core.handle(headset(false));
+        r.core.handle(Event::Command(Command::SetReturnDevice("monitor".into())));
+        assert_eq!(r.m.current().as_deref(), Some("monitor"));
+        assert_eq!(lock(&r.status).saved.as_deref(), Some("monitor"));
+        assert_eq!(r.mem.load_for_test().as_deref(), Some("monitor"));
+
+        r.core.handle(Event::Command(Command::Pause(true)));
+        assert!(lock(&r.status).paused);
+        r.m.add("ps", true);
+        r.m.windows_sets_default("ps");
+        r.core.handle(Event::DefaultChanged);
+        assert_eq!(r.m.current().as_deref(), Some("ps"), "paused: the adapter stays default");
+        r.core.handle(Event::Command(Command::Pause(false)));
+        assert!(!lock(&r.status).paused);
+        assert_eq!(r.m.current().as_deref(), Some("monitor"));
+    }
+
+    #[test]
+    fn quit_stops_the_loop_and_marks_the_engine_stopped() {
+        let mut r = rig();
+        assert!(r.core.handle(headset(false)));
+        assert!(!r.core.handle(Event::Command(Command::Quit)));
+        assert!(!lock(&r.status).running);
+    }
+
+    #[test]
+    fn log_is_stamped_bounded_and_forwarded() {
+        let r = rig();
+        for _ in 0..(LOG_LINES + 50) {
+            r.core.logger().line(&"x");
+        }
+        let st = lock(&r.status);
+        assert_eq!(st.log.len(), LOG_LINES);
+        assert!(st.log.back().unwrap().starts_with('['));
+        drop(st);
+        assert!(r.printed.lock().unwrap().len() >= LOG_LINES + 50);
+        assert!(*r.notified.lock().unwrap() >= 1);
+    }
+
+    #[test]
+    fn repeated_headset_samples_log_but_do_not_switch_twice() {
+        let mut r = rig();
+        r.m.add("ps", true);
+        r.core.handle(headset(true));
+        let calls = r.m.calls().len();
+        r.core.handle(headset(true));
+        assert_eq!(r.m.calls().len(), calls);
+    }
+}

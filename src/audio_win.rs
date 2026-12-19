@@ -104,8 +104,7 @@ impl WinAudio {
         Ok(())
     }
 
-    /// Active output devices, for the `devices` command.
-    pub fn list(&self) -> Vec<Device> {
+    fn list_devices(&self) -> Vec<Device> {
         unsafe {
             let Ok(collection) = self.enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
                 return Vec::new();
@@ -155,12 +154,16 @@ impl AudioBackend for WinAudio {
         self.describe(&dev).ok()
     }
 
+    fn list(&self) -> Vec<Device> {
+        self.list_devices()
+    }
+
     fn find_adapter(&self) -> Option<Device> {
-        self.list().into_iter().find(|d| d.is_adapter)
+        self.list_devices().into_iter().find(|d| d.is_adapter)
     }
 
     fn first_non_adapter(&self) -> Option<Device> {
-        self.list().into_iter().find(|d| !d.is_adapter)
+        self.list_devices().into_iter().find(|d| !d.is_adapter)
     }
 
     fn set_default(&self, id: &str) -> std::result::Result<(), String> {

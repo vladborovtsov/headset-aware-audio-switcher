@@ -1,50 +1,18 @@
 //! headset-aware-audio-switcher — make the PlayStation Link adapter the default output only while a headset
 //! is actually connected to it, and go back to the previous output when it disconnects.
 
-#[cfg_attr(not(windows), allow(dead_code))]
-mod event;
-mod headset;
-mod poller;
-#[cfg_attr(not(windows), allow(dead_code))]
-mod store;
-#[cfg_attr(not(windows), allow(dead_code))]
-mod switcher;
-#[cfg_attr(not(windows), allow(dead_code))]
-mod update;
-
-#[cfg(windows)]
-mod audio_win;
-#[cfg(unix)]
-mod hid_linux;
-#[cfg(windows)]
-mod hid_win;
-#[cfg(windows)]
-mod http_win;
-
-use headset::{read_state, FeatureSource};
-use poller::PollConfig;
+use headset_aware_audio_switcher::engine::elapsed_secs;
+use headset_aware_audio_switcher::headset::read_state;
+use headset_aware_audio_switcher::open_hid;
+use headset_aware_audio_switcher::poller::{self, PollConfig};
+use headset_aware_audio_switcher::update;
 use std::fmt::Display;
-use std::io;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
-use std::sync::OnceLock;
-use std::time::{Duration, Instant};
-
-static START: OnceLock<Instant> = OnceLock::new();
+use std::time::Duration;
 
 fn log(msg: &dyn Display) {
-    let t = START.get_or_init(Instant::now).elapsed().as_secs_f32();
-    println!("[{t:8.1}s] {msg}");
-}
-
-#[cfg(windows)]
-fn open_hid() -> io::Result<Box<dyn FeatureSource>> {
-    hid_win::open()
-}
-
-#[cfg(unix)]
-fn open_hid() -> io::Result<Box<dyn FeatureSource>> {
-    hid_linux::open()
+    println!("[{:8.1}s] {msg}", elapsed_secs());
 }
 
 const HELP: &str = "\
@@ -184,8 +152,9 @@ fn monitor(opts: &Options) {
 
 #[cfg(windows)]
 fn devices(opts: &Options) -> ExitCode {
-    use switcher::AudioBackend;
-    let audio = match audio_win::WinAudio::new(&opts.adapter_name) {
+    use headset_aware_audio_switcher::audio_win::WinAudio;
+    use headset_aware_audio_switcher::switcher::AudioBackend;
+    let audio = match WinAudio::new(&opts.adapter_name) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("error: cannot open the Windows audio services: {e}");
@@ -214,59 +183,39 @@ fn devices(_: &Options) -> ExitCode {
 
 #[cfg(windows)]
 fn run(opts: &Options) -> ExitCode {
-    use event::Event;
-    use std::sync::mpsc::channel;
+    use headset_aware_audio_switcher::engine::{self, EngineConfig};
+    use headset_aware_audio_switcher::single_instance::InstanceLock;
     use std::sync::Arc;
 
     log(&format_args!("headset-aware-audio-switcher {}", update::VERSION));
     if let Ok(exe) = std::env::current_exe() {
-        update::remove_backup(&exe); // left over from an earlier update
+        update::remove_leftovers(&exe); // left over from an earlier update
     }
-    let mut audio = match audio_win::WinAudio::new(&opts.adapter_name) {
-        Ok(a) => a,
+    // Two watchers would fight over the default output.
+    let _lock = match InstanceLock::acquire() {
+        Ok(Some(lock)) => lock,
+        Ok(None) => {
+            eprintln!("error: headset-aware-audio-switcher is already running (in another console or as the GUI). Close it first.");
+            return ExitCode::FAILURE;
+        }
         Err(e) => {
-            eprintln!("error: cannot open the Windows audio services: {e}");
+            eprintln!("error: {e}");
             return ExitCode::FAILURE;
         }
     };
-    let (tx, rx) = channel();
-    if let Err(e) = audio.watch(tx.clone()) {
-        eprintln!("error: cannot watch audio device changes: {e}");
-        return ExitCode::FAILURE;
-    }
-
-    let mut sw = switcher::Switcher::new(audio, store::FileStore::default_location(), Box::new(|m| log(m)));
-    sw.init();
-
-    let cfg = poll_config(opts);
-    let poll_tx = tx.clone();
-    std::thread::spawn(move || {
-        let stop = Arc::new(AtomicBool::new(false));
-        poller::run(&mut open_hid, &cfg, &stop, &mut |s| {
-            log(&format_args!("headset: {s}"));
-            let _ = poll_tx.send(Event::Headset(s.clone()));
-        });
-    });
-
+    let cfg = EngineConfig { adapter_name: opts.adapter_name.clone(), poll: poll_config(opts) };
+    let handle = match engine::start(cfg, Arc::new(|line| println!("{line}")), Arc::new(|| {})) {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     if !opts.no_update_check {
         spawn_update_check();
     }
-
     log(&"running (Ctrl-C to stop)");
-    let mut last: Option<bool> = None;
-    for ev in rx {
-        match ev {
-            Event::Headset(s) => {
-                // Only the connected/not-connected edge matters, not name or flag changes.
-                if last != Some(s.connected) {
-                    last = Some(s.connected);
-                    sw.on_headset(s.connected);
-                }
-            }
-            Event::DefaultChanged => sw.on_default_changed(),
-            Event::DevicesChanged => sw.on_devices_changed(),
-        }
-    }
+    handle.join();
     ExitCode::SUCCESS
 }
 
@@ -281,41 +230,18 @@ fn run(opts: &Options) -> ExitCode {
 // Updates
 // ---------------------------------------------------------------------------------------------
 
-#[cfg(windows)]
-fn update_state_path() -> std::path::PathBuf {
-    store::config_dir().join("update_state.txt")
-}
-
 /// Look for a new release now and then, and print a notice. Never installs anything.
 #[cfg(windows)]
 fn spawn_update_check() {
-    use update::CheckState;
-    std::thread::spawn(|| {
-        let Some(current) = update::Version::current() else { return };
-        let path = update_state_path();
-        if let Some(newer) = CheckState::load(&path).newer_than(&current) {
-            log(&update::notice(&current, &newer));
-        }
-        let http = match http_win::UreqHttp::new() {
-            Ok(h) => h,
-            Err(e) => return log(&format_args!("update check disabled: {e}")),
-        };
-        std::thread::sleep(Duration::from_secs(10)); // stay out of the way of start-up
-        let mut warned = false;
-        loop {
-            if CheckState::load(&path).due(update::now_secs()) {
-                match update::check_and_record(&http, &path, &current, update::now_secs()) {
-                    Ok(Some(release)) => log(&update::notice(&current, &release.version)),
-                    Ok(None) => {}
-                    Err(e) if !warned => {
-                        warned = true; // once per run is enough while offline
-                        log(&format_args!("could not check for updates: {e}"));
-                    }
-                    Err(_) => {}
-                }
+    use headset_aware_audio_switcher::update_task::{self, UpdateEvent};
+    update_task::spawn_background_check(|event| match event {
+        UpdateEvent::Available(latest) => {
+            if let Some(current) = update::Version::current() {
+                log(&update::notice(&current, &latest));
             }
-            std::thread::sleep(Duration::from_secs(60 * 60));
         }
+        UpdateEvent::CheckFailed(e) => log(&format_args!("could not check for updates: {e}")),
+        UpdateEvent::Disabled(e) => log(&format_args!("update check disabled: {e}")),
     });
 }
 
@@ -323,18 +249,21 @@ fn spawn_update_check() {
 fn confirm(question: &str) -> bool {
     use std::io::Write;
     print!("{question} [y/N] ");
-    let _ = io::stdout().flush();
+    let _ = std::io::stdout().flush();
     let mut line = String::new();
-    io::stdin().read_line(&mut line).is_ok() && matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+    std::io::stdin().read_line(&mut line).is_ok() && matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
 #[cfg(windows)]
 fn update_cmd(opts: &Options) -> ExitCode {
+    use headset_aware_audio_switcher::http_win::UreqHttp;
+    use headset_aware_audio_switcher::update_task;
+
     let Some(current) = update::Version::current() else {
         eprintln!("error: this build has an unreadable version ({})", update::VERSION);
         return ExitCode::FAILURE;
     };
-    let http = match http_win::UreqHttp::new() {
+    let http = match UreqHttp::new() {
         Ok(h) => h,
         Err(e) => {
             eprintln!("error: {e}");
@@ -348,7 +277,7 @@ fn update_cmd(opts: &Options) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    update::CheckState { checked_at: update::now_secs(), latest: Some(release.version) }.save(&update_state_path());
+    update::CheckState { checked_at: update::now_secs(), latest: Some(release.version) }.save(&update_task::state_path());
 
     if release.version <= current {
         println!("already up to date ({current})");
@@ -365,28 +294,17 @@ fn update_cmd(opts: &Options) -> ExitCode {
     }
 
     println!("downloading and verifying {} ...", release.zip.name);
-    let exe_bytes = match update::download_verified(&http, &release, update::PUBLIC_KEY_HEX) {
-        Ok(b) => b,
-        Err(e) => {
-            eprintln!("error: not installing: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let exe = match std::env::current_exe() {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("error: cannot locate the running program: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    match update::replace_exe_at(&exe, &exe_bytes) {
-        Ok(()) => {
-            println!("verified and installed version {}.", release.version);
-            println!("Restart the program to use it (the previous copy is kept as {} until then).", update::backup_path(&exe).display());
+    match update_task::install(&release, update::ExeKind::Cli) {
+        Ok(files) => {
+            println!("verified and installed version {}:", release.version);
+            for f in &files {
+                println!("  {}", f.display());
+            }
+            println!("Restart the program to use it (the previous copies are kept as *.old until then).");
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("error: could not replace {}: {e}", exe.display());
+            eprintln!("error: {e}");
             ExitCode::FAILURE
         }
     }

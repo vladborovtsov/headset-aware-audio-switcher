@@ -19,6 +19,9 @@ use std::path::{Path, PathBuf};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const REPO: &str = "vladborovtsov/headset-aware-audio-switcher";
 pub const EXE_NAME: &str = "headset-aware-audio-switcher.exe";
+pub const GUI_EXE_NAME: &str = "headset-aware-audio-switcher-gui.exe";
+/// Every program a release archive may contain. The command-line exe is required.
+pub const EXE_NAMES: [&str; 2] = [EXE_NAME, GUI_EXE_NAME];
 /// Public half of the release signing key (raw Ed25519, hex). Releases are signed in CI with
 /// the matching private key, stored as the `UPDATE_SIGNING_KEY` repository secret.
 pub const PUBLIC_KEY_HEX: &str = "a3081af04edacabd9484cd99a111688de77fa3323bb804f061d5edc75ca0b850";
@@ -163,39 +166,63 @@ pub fn verify(zip: &[u8], sha256_file: &str, sig_hex: &str, public_key_hex: &str
     key.verify_strict(zip, &sig).map_err(|_| "signature does not match the release key".to_string())
 }
 
-/// Pull the exe out of the release archive.
-pub fn extract_exe(zip_bytes: &[u8]) -> Result<Vec<u8>, String> {
+/// Pull the programs out of the release archive: `(canonical file name, bytes)` for every entry
+/// named in [`EXE_NAMES`]. The command-line exe must be there; the GUI exe is optional so that
+/// older archives still work.
+pub fn extract_exes(zip_bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes)).map_err(|e| format!("bad archive: {e}"))?;
+    let mut found: Vec<(String, Vec<u8>)> = Vec::new();
     for i in 0..archive.len() {
         let file = archive.by_index(i).map_err(|e| format!("bad archive entry: {e}"))?;
         let base = file.name().rsplit(['/', '\\']).next().unwrap_or("").to_string();
-        if file.is_file() && base.eq_ignore_ascii_case(EXE_NAME) {
-            let mut exe = Vec::new();
-            file.take(MAX_EXE_BYTES + 1).read_to_end(&mut exe).map_err(|e| format!("cannot read exe: {e}"))?;
-            if exe.len() as u64 > MAX_EXE_BYTES {
-                return Err("exe in archive is implausibly large".into());
-            }
-            if !exe.starts_with(b"MZ") {
-                return Err("file in archive is not a Windows executable".into());
-            }
-            return Ok(exe);
+        let Some(name) = EXE_NAMES.iter().find(|n| base.eq_ignore_ascii_case(n)) else { continue };
+        if !file.is_file() || found.iter().any(|(n, _)| n == name) {
+            continue;
         }
+        let mut exe = Vec::new();
+        file.take(MAX_EXE_BYTES + 1).read_to_end(&mut exe).map_err(|e| format!("cannot read {name}: {e}"))?;
+        if exe.len() as u64 > MAX_EXE_BYTES {
+            return Err(format!("{name} in archive is implausibly large"));
+        }
+        if !exe.starts_with(b"MZ") {
+            return Err(format!("{name} in archive is not a Windows executable"));
+        }
+        found.push((name.to_string(), exe));
     }
-    Err(format!("{EXE_NAME} not found in the archive"))
+    if !found.iter().any(|(n, _)| n == EXE_NAME) {
+        return Err(format!("{EXE_NAME} not found in the archive"));
+    }
+    Ok(found)
 }
 
-/// Download `release`, verify it against `public_key_hex`, and return the new exe's bytes.
-pub fn download_verified(http: &dyn Http, release: &Release, public_key_hex: &str) -> Result<Vec<u8>, String> {
+/// Download `release`, verify it against `public_key_hex`, and return the programs in it.
+pub fn download_verified(http: &dyn Http, release: &Release, public_key_hex: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
     let zip = http.get(&release.zip.url, MAX_ZIP_BYTES)?;
     let sha = String::from_utf8(http.get(&release.sha256.url, MAX_SMALL_BYTES)?).map_err(|_| "checksum file is not text")?;
     let sig = String::from_utf8(http.get(&release.sig.url, MAX_SMALL_BYTES)?).map_err(|_| "signature file is not text")?;
     verify(&zip, &sha, &sig, public_key_hex)?;
-    extract_exe(&zip)
+    extract_exes(&zip)
 }
 
 // ---------------------------------------------------------------------------------------------
 // Replacing the running exe
 // ---------------------------------------------------------------------------------------------
+
+/// Which of the two programs is doing the update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExeKind {
+    Cli,
+    Gui,
+}
+
+impl ExeKind {
+    pub fn file_name(self) -> &'static str {
+        match self {
+            ExeKind::Cli => EXE_NAME,
+            ExeKind::Gui => GUI_EXE_NAME,
+        }
+    }
+}
 
 fn sibling(exe: &Path, suffix: &str) -> PathBuf {
     let mut name = exe.file_name().map(|n| n.to_os_string()).unwrap_or_default();
@@ -208,28 +235,86 @@ pub fn backup_path(exe: &Path) -> PathBuf {
     sibling(exe, ".old")
 }
 
-/// Swap `exe` for `new`. A running Windows exe cannot be overwritten but can be renamed, so the
-/// old one is renamed aside and the new one moved in; on failure the old one is put back.
-pub fn replace_exe_at(exe: &Path, new: &[u8]) -> io::Result<()> {
-    let staged = sibling(exe, ".new");
-    let backup = backup_path(exe);
-    fs::write(&staged, new)?;
-    let _ = fs::remove_file(&backup);
-    if let Err(e) = fs::rename(exe, &backup) {
-        let _ = fs::remove_file(&staged);
-        return Err(e);
+/// Where each downloaded program goes. The running program is replaced where it actually is,
+/// even if the user renamed it; the other one goes next to it under its normal name.
+pub fn plan_targets(running: &Path, kind: ExeKind, exes: Vec<(String, Vec<u8>)>) -> Vec<(PathBuf, Vec<u8>)> {
+    exes.into_iter()
+        .map(|(name, bytes)| {
+            let target = if name == kind.file_name() { running.to_path_buf() } else { running.with_file_name(&name) };
+            (target, bytes)
+        })
+        .collect()
+}
+
+/// Install every `(path, new bytes)` or none of them. A running Windows exe cannot be
+/// overwritten but can be renamed, so each old file is renamed aside (`.old`) and the new one
+/// moved in; if anything fails, everything already swapped is put back. A target that does not
+/// exist yet (the GUI exe on a first update) is simply created.
+pub fn install_exes(targets: &[(PathBuf, Vec<u8>)]) -> io::Result<()> {
+    // Phase 1: stage every new file, so a full disk or a bad folder fails before anything moves.
+    let mut staged: Vec<PathBuf> = Vec::new();
+    for (path, bytes) in targets {
+        let tmp = sibling(path, ".new");
+        if let Err(e) = fs::write(&tmp, bytes) {
+            let _ = fs::remove_file(&tmp);
+            for s in &staged {
+                let _ = fs::remove_file(s);
+            }
+            return Err(e);
+        }
+        staged.push(tmp);
     }
-    if let Err(e) = fs::rename(&staged, exe) {
-        let _ = fs::rename(&backup, exe);
-        let _ = fs::remove_file(&staged);
-        return Err(e);
+    // Phase 2: swap, remembering how to undo.
+    let mut done: Vec<(&PathBuf, bool)> = Vec::new(); // (target, had an old file)
+    for ((path, _), tmp) in targets.iter().zip(&staged) {
+        let had_old = path.exists();
+        let backup = backup_path(path);
+        let step = (|| -> io::Result<()> {
+            if had_old {
+                let _ = fs::remove_file(&backup);
+                fs::rename(path, &backup)?;
+            }
+            if let Err(e) = fs::rename(tmp, path) {
+                if had_old {
+                    let _ = fs::rename(&backup, path);
+                }
+                return Err(e);
+            }
+            Ok(())
+        })();
+        match step {
+            Ok(()) => done.push((path, had_old)),
+            Err(e) => {
+                for (p, had_old) in done.iter().rev() {
+                    let _ = fs::remove_file(p);
+                    if *had_old {
+                        let _ = fs::rename(backup_path(p), p);
+                    }
+                }
+                for s in &staged {
+                    let _ = fs::remove_file(s);
+                }
+                return Err(e);
+            }
+        }
     }
     Ok(())
 }
 
-/// Delete the parked exe from a previous update (best effort; it may still be running).
-pub fn remove_backup(exe: &Path) {
-    let _ = fs::remove_file(backup_path(exe));
+/// Swap one exe for `new` (see [`install_exes`]).
+pub fn replace_exe_at(exe: &Path, new: &[u8]) -> io::Result<()> {
+    install_exes(&[(exe.to_path_buf(), new.to_vec())])
+}
+
+/// Delete what an earlier update left behind next to `running`: parked old exes and half-staged
+/// new ones, for both programs (best effort; an old exe may still be running).
+pub fn remove_leftovers(running: &Path) {
+    let mut paths = vec![running.to_path_buf()];
+    paths.extend(EXE_NAMES.iter().map(|n| running.with_file_name(n)));
+    for p in paths {
+        let _ = fs::remove_file(backup_path(&p));
+        let _ = fs::remove_file(sibling(&p, ".new"));
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -322,7 +407,7 @@ pub fn describe_http_error(status: u16, remaining: Option<&str>, reset_epoch: Op
 /// One-line notice shown when a newer version exists.
 pub fn notice(current: &Version, latest: &Version) -> String {
     format!(
-        "update available: {latest} (you have {current}). Run `headset-aware-audio-switcher update` to install it."
+        "update available: {latest} (you have {current}). Run `headset-aware-audio-switcher update` (or use the update button in the GUI) to install it."
     )
 }
 
@@ -463,17 +548,35 @@ mod tests {
     }
 
     #[test]
-    fn extracts_the_exe() {
-        let z = make_zip(&[("pkg/README.md", b"hi"), ("pkg/headset-aware-audio-switcher.exe", b"MZ\x90\x00payload")]);
-        assert_eq!(extract_exe(&z).unwrap(), b"MZ\x90\x00payload");
+    fn extracts_both_programs() {
+        let z = make_zip(&[
+            ("pkg/README.md", b"hi"),
+            ("pkg/headset-aware-audio-switcher.exe", b"MZ\x90\x00cli"),
+            ("pkg/Headset-Aware-Audio-Switcher-GUI.exe", b"MZ\x90\x00gui"),
+            ("pkg/other.exe", b"MZ"),
+        ]);
+        let exes = extract_exes(&z).unwrap();
+        assert_eq!(exes.len(), 2, "unrelated exes are ignored");
+        assert_eq!(exes[0], (EXE_NAME.to_string(), b"MZ\x90\x00cli".to_vec()));
+        assert_eq!(exes[1], (GUI_EXE_NAME.to_string(), b"MZ\x90\x00gui".to_vec()), "canonical name, not the archive's case");
+    }
+
+    #[test]
+    fn an_archive_with_only_the_cli_still_works() {
+        let z = make_zip(&[("pkg/headset-aware-audio-switcher.exe", b"MZ\x90\x00payload")]);
+        assert_eq!(extract_exes(&z).unwrap(), vec![(EXE_NAME.to_string(), b"MZ\x90\x00payload".to_vec())]);
     }
 
     #[test]
     fn extract_rejects_bad_archives() {
-        assert!(extract_exe(b"not a zip").is_err());
-        assert!(extract_exe(&make_zip(&[("README.md", b"hi")])).unwrap_err().contains("not found"));
+        assert!(extract_exes(b"not a zip").is_err());
+        assert!(extract_exes(&make_zip(&[("README.md", b"hi")])).unwrap_err().contains("not found"));
+        // The GUI alone is not a release: the CLI is required.
+        assert!(extract_exes(&make_zip(&[(GUI_EXE_NAME, b"MZ")])).unwrap_err().contains("not found"));
         let not_exe = make_zip(&[("headset-aware-audio-switcher.exe", b"#!/bin/sh")]);
-        assert!(extract_exe(&not_exe).unwrap_err().contains("not a Windows executable"));
+        assert!(extract_exes(&not_exe).unwrap_err().contains("not a Windows executable"));
+        let bad_gui = make_zip(&[(EXE_NAME, b"MZ"), (GUI_EXE_NAME, b"nope")]);
+        assert!(extract_exes(&bad_gui).unwrap_err().contains("not a Windows executable"));
     }
 
     // ---- full download flow with a fake network -------------------------------------------
@@ -508,7 +611,7 @@ mod tests {
     fn downloads_verifies_and_extracts() {
         let zip = make_zip(&[("headset-aware-audio-switcher.exe", b"MZnew build")]);
         let (net, release) = fake_release("v0.2.0", &zip, sign(&zip));
-        assert_eq!(download_verified(&net, &release, &pk_hex()).unwrap(), b"MZnew build");
+        assert_eq!(download_verified(&net, &release, &pk_hex()).unwrap(), vec![(EXE_NAME.to_string(), b"MZnew build".to_vec())]);
     }
 
     #[test]
@@ -536,7 +639,7 @@ mod tests {
         assert_eq!(fs::read(&exe).unwrap(), b"new");
         assert_eq!(fs::read(backup_path(&exe)).unwrap(), b"old");
         assert!(!sibling(&exe, ".new").exists());
-        remove_backup(&exe);
+        remove_leftovers(&exe);
         assert!(!backup_path(&exe).exists());
         let _ = fs::remove_dir_all(d);
     }
@@ -544,10 +647,81 @@ mod tests {
     #[test]
     fn failed_replace_leaves_the_old_exe_in_place() {
         let d = temp_dir("fail");
-        let exe = d.join("missing.exe"); // nothing to rename aside
+        let exe = d.join("no-such-folder").join("tool.exe"); // cannot even stage the new file
         assert!(replace_exe_at(&exe, b"new").is_err());
         assert!(!exe.exists());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_missing_program_is_created() {
+        let d = temp_dir("create");
+        let exe = d.join("gui.exe");
+        replace_exe_at(&exe, b"MZnew").unwrap();
+        assert_eq!(fs::read(&exe).unwrap(), b"MZnew");
+        assert!(!backup_path(&exe).exists(), "nothing to park");
         assert!(!sibling(&exe, ".new").exists());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn two_programs_are_replaced_together() {
+        let d = temp_dir("two");
+        let (cli, gui) = (d.join(EXE_NAME), d.join(GUI_EXE_NAME));
+        fs::write(&cli, b"old cli").unwrap();
+        fs::write(&gui, b"old gui").unwrap();
+        install_exes(&[(cli.clone(), b"new cli".to_vec()), (gui.clone(), b"new gui".to_vec())]).unwrap();
+        assert_eq!(fs::read(&cli).unwrap(), b"new cli");
+        assert_eq!(fs::read(&gui).unwrap(), b"new gui");
+        assert_eq!(fs::read(backup_path(&gui)).unwrap(), b"old gui");
+        remove_leftovers(&cli);
+        assert!(!backup_path(&cli).exists() && !backup_path(&gui).exists());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_failure_on_the_second_program_rolls_the_first_back() {
+        let d = temp_dir("rollback");
+        let (cli, gui) = (d.join(EXE_NAME), d.join(GUI_EXE_NAME));
+        fs::write(&cli, b"old cli").unwrap();
+        fs::write(&gui, b"old gui").unwrap();
+        // The GUI's parking place is taken by a non-empty folder, so it cannot be moved aside.
+        let parking = backup_path(&gui);
+        fs::create_dir(&parking).unwrap();
+        fs::write(parking.join("keep"), b"x").unwrap();
+
+        let err = install_exes(&[(cli.clone(), b"new cli".to_vec()), (gui.clone(), b"new gui".to_vec())]);
+        assert!(err.is_err());
+        assert_eq!(fs::read(&cli).unwrap(), b"old cli", "first program restored");
+        assert_eq!(fs::read(&gui).unwrap(), b"old gui", "second program untouched");
+        assert!(!backup_path(&cli).exists());
+        assert!(!sibling(&cli, ".new").exists() && !sibling(&gui, ".new").exists(), "staging files cleaned up");
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn plan_targets_replaces_the_running_program_where_it_is() {
+        let exes = vec![(EXE_NAME.to_string(), b"MZc".to_vec()), (GUI_EXE_NAME.to_string(), b"MZg".to_vec())];
+        // Running CLI renamed by the user: it is replaced in place, the GUI goes beside it.
+        let t = plan_targets(Path::new("C:/tools/psl.exe"), ExeKind::Cli, exes.clone());
+        assert_eq!(t[0].0, Path::new("C:/tools/psl.exe"));
+        assert_eq!(t[1].0, Path::new("C:/tools").join(GUI_EXE_NAME));
+        let t = plan_targets(Path::new("C:/tools").join(GUI_EXE_NAME).as_path(), ExeKind::Gui, exes);
+        assert_eq!(t[0].0, Path::new("C:/tools").join(EXE_NAME));
+        assert_eq!(t[1].0, Path::new("C:/tools").join(GUI_EXE_NAME));
+    }
+
+    #[test]
+    fn leftovers_of_both_programs_are_removed() {
+        let d = temp_dir("leftovers");
+        for n in [EXE_NAME, GUI_EXE_NAME] {
+            fs::write(d.join(format!("{n}.old")), b"x").unwrap();
+            fs::write(d.join(format!("{n}.new")), b"x").unwrap();
+        }
+        fs::write(d.join(EXE_NAME), b"keep").unwrap();
+        remove_leftovers(&d.join(EXE_NAME));
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 1);
+        assert!(d.join(EXE_NAME).exists());
         let _ = fs::remove_dir_all(d);
     }
 

@@ -1,0 +1,333 @@
+//! The window contents. Pure egui: it takes plain data and returns what the user asked for, so
+//! it can be tested without a window (see the tests below) on any OS.
+
+use egui::{Color32, RichText, Ui};
+use headset_aware_audio_switcher::engine::Status;
+
+/// What the update line shows.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum UpdateUi {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    /// A newer version exists.
+    Available(String),
+    Installing,
+    /// Installed this version; it runs after a restart.
+    Installed(String),
+    Failed(String),
+}
+
+/// Something the user asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    SetReturnDevice(String),
+    Pause(bool),
+    SetAutostart(bool),
+    CheckUpdate,
+    InstallUpdate,
+    HideToTray,
+    Quit,
+}
+
+pub struct ViewModel<'a> {
+    pub status: &'a Status,
+    pub version: &'a str,
+    pub update: &'a UpdateUi,
+    pub autostart: bool,
+    /// An error to show, e.g. when "Start with Windows" could not be changed.
+    pub message: Option<&'a str>,
+}
+
+const GREEN: Color32 = Color32::from_rgb(46, 160, 67);
+const GREY: Color32 = Color32::from_rgb(140, 140, 140);
+const AMBER: Color32 = Color32::from_rgb(210, 150, 30);
+
+/// The headset line and its colour.
+pub fn headset_line(status: &Status) -> (String, Color32) {
+    match &status.headset {
+        None => ("Waiting for the first reading...".into(), GREY),
+        Some(s) if !s.readable => {
+            ("PlayStation Link adapter not found - is it plugged in?".into(), AMBER)
+        }
+        Some(s) if s.connected && s.name.is_empty() => ("Headset connected".into(), GREEN),
+        Some(s) if s.connected => (format!("Headset connected: {}", s.name), GREEN),
+        Some(_) => ("No headset connected".into(), GREY),
+    }
+}
+
+/// Text of the "return to" picker: the remembered output's name.
+pub fn return_device_label(status: &Status) -> String {
+    match status.saved.as_deref() {
+        None => "(not chosen yet)".into(),
+        Some(id) => match status.devices.iter().find(|d| d.id == id) {
+            Some(d) => d.name.clone(),
+            None => "(not available right now)".into(),
+        },
+    }
+}
+
+pub fn update_line(update: &UpdateUi) -> (String, Option<(&'static str, Action)>) {
+    match update {
+        UpdateUi::Idle => (String::new(), Some(("Check for updates", Action::CheckUpdate))),
+        UpdateUi::Checking => ("Checking for updates...".into(), None),
+        UpdateUi::UpToDate => ("You have the latest version.".into(), Some(("Check again", Action::CheckUpdate))),
+        UpdateUi::Available(v) => (format!("Version {v} is available."), Some(("Download and install", Action::InstallUpdate))),
+        UpdateUi::Installing => ("Downloading and verifying...".into(), None),
+        UpdateUi::Installed(v) => (format!("Version {v} installed. Quit and start the program again to use it."), None),
+        UpdateUi::Failed(e) => (format!("Update failed: {e}"), Some(("Try again", Action::CheckUpdate))),
+    }
+}
+
+pub fn show(ui: &mut Ui, vm: &ViewModel) -> Vec<Action> {
+    let mut actions = Vec::new();
+    let status = vm.status;
+
+    egui::CentralPanel::default().show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.heading("Headset-aware audio switcher");
+            ui.label(RichText::new(format!("v{}", vm.version)).weak());
+        });
+        ui.add_space(6.0);
+
+        let (text, color) = headset_line(status);
+        ui.horizontal(|ui| {
+            // Painted, because the bundled font has no "bullet" glyph.
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+            ui.painter().circle_filled(rect.center(), 6.0, color);
+            ui.label(RichText::new(text).color(color).size(16.0));
+        });
+        ui.add_space(4.0);
+
+        egui::Grid::new("details").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+            ui.label("Current output:");
+            ui.label(status.default_output.as_ref().map_or("(none)", |d| d.name.as_str()));
+            ui.end_row();
+
+            ui.label("Adapter output:");
+            ui.label(if status.adapter_present { "present" } else { "not present" });
+            ui.end_row();
+
+            let caption = ui.label("Without a headset use:");
+            let picker = egui::ComboBox::from_id_salt("return_device").selected_text(return_device_label(status)).width(320.0).show_ui(ui, |ui| {
+                for d in status.devices.iter().filter(|d| !d.is_adapter) {
+                    let selected = status.saved.as_deref() == Some(d.id.as_str());
+                    if ui.selectable_label(selected, &d.name).clicked() && !selected {
+                        actions.push(Action::SetReturnDevice(d.id.clone()));
+                    }
+                }
+            });
+            picker.response.labelled_by(caption.id);
+            ui.end_row();
+        });
+        ui.add_space(6.0);
+
+        let mut paused = status.paused;
+        if ui.checkbox(&mut paused, "Pause switching").changed() {
+            actions.push(Action::Pause(paused));
+        }
+        let mut autostart = vm.autostart;
+        if ui.checkbox(&mut autostart, "Start with Windows").changed() {
+            actions.push(Action::SetAutostart(autostart));
+        }
+        if let Some(m) = vm.message {
+            ui.colored_label(Color32::from_rgb(200, 60, 50), m);
+        }
+        ui.add_space(6.0);
+
+        ui.horizontal_wrapped(|ui| {
+            let (text, button) = update_line(vm.update);
+            if !text.is_empty() {
+                ui.label(text);
+            }
+            if let Some((label, action)) = button {
+                if ui.button(label).clicked() {
+                    actions.push(action);
+                }
+            }
+        });
+        ui.add_space(6.0);
+
+        egui::CollapsingHeader::new("Log").show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(180.0).stick_to_bottom(true).auto_shrink([false, true]).show(ui, |ui| {
+                for line in &status.log {
+                    ui.monospace(line);
+                }
+            });
+        });
+        ui.add_space(6.0);
+
+        ui.horizontal(|ui| {
+            if ui.button("Hide to tray").clicked() {
+                actions.push(Action::HideToTray);
+            }
+            if ui.button("Quit").clicked() {
+                actions.push(Action::Quit);
+            }
+        });
+    });
+    actions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::kittest::Queryable as _;
+    use egui_kittest::Harness;
+    use headset_aware_audio_switcher::headset::HeadsetState;
+    use headset_aware_audio_switcher::switcher::Device;
+
+    fn dev(id: &str, name: &str, adapter: bool) -> Device {
+        Device { id: id.into(), name: name.into(), is_adapter: adapter }
+    }
+
+    fn headset(connected: bool, readable: bool, name: &str) -> HeadsetState {
+        let mut s = HeadsetState::unreadable();
+        s.readable = readable;
+        s.connected = connected;
+        s.name = name.into();
+        s
+    }
+
+    fn sample() -> Status {
+        Status {
+            headset: Some(headset(true, true, "PULSE Elite")),
+            default_output: Some(dev("ps", "Speakers (PlayStation Link Adapter)", true)),
+            saved: Some("tv".into()),
+            devices: vec![dev("tv", "TV (HDMI)", false), dev("monitor", "Monitor", false), dev("ps", "Speakers (PlayStation Link Adapter)", true)],
+            adapter_present: true,
+            running: true,
+            ..Default::default()
+        }
+    }
+
+    struct State {
+        status: Status,
+        update: UpdateUi,
+        autostart: bool,
+        message: Option<String>,
+        actions: Vec<Action>,
+    }
+
+    fn harness(status: Status, update: UpdateUi) -> Harness<'static, State> {
+        Harness::new_ui_state(
+            |ui, st: &mut State| {
+                let vm = ViewModel { status: &st.status, version: "9.9.9", update: &st.update, autostart: st.autostart, message: st.message.as_deref() };
+                let a = show(ui, &vm);
+                st.actions.extend(a);
+            },
+            State { status, update, autostart: false, message: None, actions: vec![] },
+        )
+    }
+
+    #[test]
+    fn headset_line_covers_every_state() {
+        let mut s = Status::default();
+        assert!(headset_line(&s).0.contains("Waiting"));
+        s.headset = Some(headset(false, false, ""));
+        assert!(headset_line(&s).0.contains("not found"));
+        s.headset = Some(headset(false, true, ""));
+        assert_eq!(headset_line(&s).0, "No headset connected");
+        s.headset = Some(headset(true, true, ""));
+        assert_eq!(headset_line(&s).0, "Headset connected");
+        s.headset = Some(headset(true, true, "PULSE Explore"));
+        assert_eq!(headset_line(&s).0, "Headset connected: PULSE Explore");
+    }
+
+    #[test]
+    fn return_device_label_names_the_saved_output() {
+        let mut s = sample();
+        assert_eq!(return_device_label(&s), "TV (HDMI)");
+        s.saved = Some("gone".into());
+        assert!(return_device_label(&s).contains("not available"));
+        s.saved = None;
+        assert!(return_device_label(&s).contains("not chosen"));
+    }
+
+    #[test]
+    fn update_line_offers_the_right_button() {
+        assert_eq!(update_line(&UpdateUi::Idle).1.unwrap().1, Action::CheckUpdate);
+        assert_eq!(update_line(&UpdateUi::Available("1.2.3".into())).1.unwrap().1, Action::InstallUpdate);
+        assert!(update_line(&UpdateUi::Available("1.2.3".into())).0.contains("1.2.3"));
+        assert!(update_line(&UpdateUi::Checking).1.is_none());
+        assert!(update_line(&UpdateUi::Installing).1.is_none());
+        assert!(update_line(&UpdateUi::Installed("1.2.3".into())).0.contains("again"));
+        assert!(update_line(&UpdateUi::Failed("offline".into())).0.contains("offline"));
+    }
+
+    #[test]
+    fn window_shows_status_and_version() {
+        let mut h = harness(sample(), UpdateUi::Idle);
+        h.run();
+        h.get_by_label_contains("Headset connected: PULSE Elite");
+        h.get_by_label_contains("v9.9.9");
+        h.get_by_label("present");
+        h.get_by_label("Speakers (PlayStation Link Adapter)");
+    }
+
+    #[test]
+    fn clicking_the_checkboxes_and_buttons_produces_actions() {
+        let mut h = harness(sample(), UpdateUi::Available("1.0.0".into()));
+        h.run();
+        h.get_by_label("Pause switching").click();
+        h.run();
+        h.get_by_label("Start with Windows").click();
+        h.run();
+        h.get_by_label("Download and install").click();
+        h.run();
+        h.get_by_label("Hide to tray").click();
+        h.run();
+        h.get_by_label("Quit").click();
+        h.run();
+        assert_eq!(
+            h.state().actions,
+            vec![Action::Pause(true), Action::SetAutostart(true), Action::InstallUpdate, Action::HideToTray, Action::Quit]
+        );
+    }
+
+    #[test]
+    fn picking_another_return_output_produces_an_action() {
+        let mut h = harness(sample(), UpdateUi::Idle);
+        h.run();
+        h.get_by_label("Without a headset use:").click(); // open the drop-down
+        h.run();
+        // The adapter's own output is not offered; the other outputs are.
+        assert!(h.query_by_label("TV (HDMI)").is_some());
+        assert!(h.query_by_label("Monitor").is_some());
+        assert!(h.query_all_by_label("Speakers (PlayStation Link Adapter)").count() == 1, "only the 'Current output' line");
+        h.get_by_label("Monitor").click();
+        h.run();
+        assert_eq!(h.state().actions, vec![Action::SetReturnDevice("monitor".into())]);
+    }
+
+    #[test]
+    fn reselecting_the_current_return_output_does_nothing() {
+        let mut h = harness(sample(), UpdateUi::Idle);
+        h.run();
+        h.get_by_label("Without a headset use:").click();
+        h.run();
+        h.get_by_label("TV (HDMI)").click(); // already the chosen one
+        h.run();
+        assert!(h.state().actions.is_empty());
+    }
+
+    #[test]
+    fn an_error_message_is_shown() {
+        let mut h = harness(sample(), UpdateUi::Idle);
+        h.state_mut().message = Some("cannot write the shortcut".into());
+        h.run();
+        h.get_by_label("cannot write the shortcut");
+    }
+
+    #[test]
+    fn log_lines_are_listed() {
+        let mut s = sample();
+        s.log.push_back("[   1.0s] hello".into());
+        let mut h = harness(s, UpdateUi::Idle);
+        h.run();
+        h.get_by_label("Log").click();
+        h.run();
+        h.get_by_label("[   1.0s] hello");
+    }
+}

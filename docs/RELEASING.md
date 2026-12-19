@@ -48,8 +48,8 @@ The release job refuses to publish if the secret is missing or does not match
 The release job then:
 
 1. fails unless the tag equals `v` + the `Cargo.toml` version,
-2. builds the exe and fails unless `--version` prints that version,
-3. zips it with `LICENSE`, `THIRD-PARTY-LICENSES.md` and `README.md` as
+2. builds both exes (`headset-aware-audio-switcher.exe` and `headset-aware-audio-switcher-gui.exe`), fails unless the CLI's `--version` prints that version, and checks that the GUI starts,
+3. zips both exes with `LICENSE`, `THIRD-PARTY-LICENSES.md` and `README.md` as
    `headset-aware-audio-switcher-vX.Y.Z-windows-x64.zip`, with a `.sha256` file,
 4. signs the zip (`.sig`, 128 hex characters) with `UPDATE_SIGNING_KEY`,
 5. publishes a GitHub Release with the zip, `.sha256` and `.sig` and generated notes.

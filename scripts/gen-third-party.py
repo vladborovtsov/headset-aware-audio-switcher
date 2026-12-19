@@ -42,14 +42,38 @@ seen.discard(root)
 crates = sorted((packages[i] for i in seen), key=lambda p: (p["name"], p["version"]))
 
 
+# Some crates do not ship their license files inside the published package (the egui family keeps
+# them at the repository root). Their upstream texts are saved in scripts/license-texts/.
+EXTRA_DIR = pathlib.Path(__file__).parent / "license-texts"
+EXTRA = {
+    **{n: ["egui-LICENSE-MIT.txt", "egui-LICENSE-APACHE.txt"]
+       for n in ("eframe", "egui", "egui-winit", "egui_glow", "emath", "epaint", "ecolor", "epaint_default_fonts")},
+    "accesskit": ["accesskit-LICENSE-MIT.txt"],
+    "profiling": ["profiling-LICENSE-MIT.txt"],
+    "gl_generator": ["gl-rs-LICENSE.txt"],
+    "khronos_api": ["gl-rs-LICENSE.txt"],
+}
+
+
+def read(f):
+    return f.read_text(encoding="utf-8", errors="replace").strip()
+
+
 def license_files(pkg):
     folder = pathlib.Path(pkg["manifest_path"]).parent
     found = []
     for f in sorted(folder.iterdir()):
-        if f.is_file() and f.name.lower().startswith(LICENSE_PREFIXES):
-            text = f.read_text(encoding="utf-8", errors="replace").strip()
-            if text:
-                found.append(text)
+        if f.is_file() and f.name.lower().startswith(LICENSE_PREFIXES) and read(f):
+            found.append(read(f))
+    if pkg["name"] == "epaint_default_fonts":
+        # The bundled fonts carry their own licenses (OFL, Ubuntu Font License, Hack, ...).
+        for f in sorted((folder / "fonts").glob("*.txt")):
+            if read(f):
+                found.append(read(f))
+    if not found:
+        found = [read(EXTRA_DIR / n) for n in EXTRA.get(pkg["name"], [])]
+    elif pkg["name"] == "epaint_default_fonts":
+        found += [read(EXTRA_DIR / n) for n in EXTRA["epaint_default_fonts"]]
     return found
 
 

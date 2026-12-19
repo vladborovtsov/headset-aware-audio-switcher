@@ -1,0 +1,213 @@
+//! The eframe application: owns the engine, the tray icon and the update state, and turns the
+//! view's actions into effects.
+
+use crate::args::Args;
+use crate::autostart;
+use crate::tray::{IconKind, Tray, TrayAction};
+use crate::view::{self, Action, UpdateUi, ViewModel};
+use eframe::egui;
+use headset_aware_audio_switcher::engine::{self, EngineConfig, EngineHandle, Notify, Sink, Status};
+use headset_aware_audio_switcher::event::Command;
+use headset_aware_audio_switcher::poller::PollConfig;
+use headset_aware_audio_switcher::update::{self, ExeKind};
+use headset_aware_audio_switcher::update_task::{self, UpdateEvent};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub struct App {
+    engine: Option<EngineHandle>,
+    status: Status,
+    update: Arc<Mutex<UpdateUi>>,
+    autostart: bool,
+    message: Option<String>,
+    tray: Option<Tray>,
+    tray_rx: Receiver<TrayAction>,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, args: &Args) -> Result<Self, String> {
+        let ctx = cc.egui_ctx.clone();
+        add_system_font(&ctx);
+
+        let notify_ctx = ctx.clone();
+        let notify: Notify = Arc::new(move || notify_ctx.request_repaint());
+        let sink: Sink = Arc::new(|_| {}); // the window shows the log from the engine's status
+        let cfg = EngineConfig {
+            adapter_name: args.adapter_name.clone(),
+            poll: PollConfig { interval: Duration::from_millis(250), debounce: 2 },
+        };
+        let engine = engine::start(cfg, sink, notify)?;
+
+        let (tx, tray_rx) = channel();
+        // The app still works without a tray icon (e.g. a shell without a notification area), but
+        // then closing the window must not hide it where nobody can find it.
+        let tray = Tray::new(ctx.clone(), tx).map_err(|e| eprintln!("{e}")).ok();
+
+        let update = Arc::new(Mutex::new(UpdateUi::Idle));
+        let (upd, upd_ctx) = (update.clone(), ctx);
+        update_task::spawn_background_check(move |event| {
+            if let UpdateEvent::Available(v) = event {
+                let mut u = upd.lock().unwrap_or_else(|e| e.into_inner());
+                if matches!(*u, UpdateUi::Idle | UpdateUi::UpToDate) {
+                    *u = UpdateUi::Available(v.to_string());
+                }
+                upd_ctx.request_repaint();
+            }
+        });
+
+        Ok(Self {
+            engine: Some(engine),
+            status: Status::default(),
+            update,
+            autostart: autostart::is_enabled(),
+            message: None,
+            tray,
+            tray_rx,
+        })
+    }
+
+    fn send(&self, command: Command) {
+        if let Some(e) = &self.engine {
+            e.send(command);
+        }
+    }
+
+    fn show_window(ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    /// Stop everything and exit. The tray icon is removed first, otherwise Windows keeps a dead
+    /// icon around until the mouse passes over it.
+    fn quit(&mut self) -> ! {
+        self.tray = None;
+        if let Some(e) = self.engine.take() {
+            e.quit();
+        }
+        std::process::exit(0);
+    }
+
+    fn run_update_job(&self, ctx: &egui::Context, install: bool) {
+        {
+            let mut u = self.update.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(*u, UpdateUi::Checking | UpdateUi::Installing) {
+                return;
+            }
+            *u = if install { UpdateUi::Installing } else { UpdateUi::Checking };
+        }
+        let (state, ctx) = (self.update.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let result = match update_task::check_now() {
+                Err(e) => UpdateUi::Failed(e),
+                Ok(None) => UpdateUi::UpToDate,
+                Ok(Some(release)) if !install => UpdateUi::Available(release.version.to_string()),
+                Ok(Some(release)) => match update_task::install(&release, ExeKind::Gui) {
+                    Ok(_) => UpdateUi::Installed(release.version.to_string()),
+                    Err(e) => UpdateUi::Failed(e),
+                },
+            };
+            *state.lock().unwrap_or_else(|e| e.into_inner()) = result;
+            ctx.request_repaint();
+        });
+    }
+
+    fn apply(&mut self, ctx: &egui::Context, action: Action) {
+        match action {
+            Action::SetReturnDevice(id) => self.send(Command::SetReturnDevice(id)),
+            Action::Pause(p) => self.send(Command::Pause(p)),
+            Action::SetAutostart(on) => {
+                match autostart::set_enabled(on) {
+                    Ok(()) => self.message = None,
+                    Err(e) => self.message = Some(format!("Start with Windows: {e}")),
+                }
+                self.autostart = autostart::is_enabled();
+            }
+            Action::CheckUpdate => self.run_update_job(ctx, false),
+            Action::InstallUpdate => self.run_update_job(ctx, true),
+            Action::HideToTray => self.hide(ctx),
+            Action::Quit => self.quit(),
+        }
+    }
+
+    fn hide(&self, ctx: &egui::Context) {
+        if self.tray.is_some() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+    }
+
+    fn sync_tray(&mut self) {
+        let Some(tray) = self.tray.as_mut() else { return };
+        let connected = self.status.headset.as_ref().is_some_and(|h| h.connected);
+        let kind = if self.status.paused {
+            IconKind::Paused
+        } else if connected {
+            IconKind::Connected
+        } else {
+            IconKind::Idle
+        };
+        let mut tip = format!("Headset-aware audio switcher\n{}", view::headset_line(&self.status).0);
+        if self.status.paused {
+            tip.push_str(" (paused)");
+        }
+        tip.truncate(120);
+        tray.update(kind, &tip, self.status.paused);
+    }
+}
+
+impl eframe::App for App {
+    /// Runs before every frame and also while the window is hidden (a tray click or a status
+    /// change requests a repaint), so everything that must work from the tray lives here.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(e) = &self.engine {
+            self.status = e.status();
+        }
+        while let Ok(action) = self.tray_rx.try_recv() {
+            match action {
+                TrayAction::Show => Self::show_window(ctx),
+                TrayAction::TogglePause => self.send(Command::Pause(!self.status.paused)),
+                TrayAction::Quit => self.quit(),
+            }
+        }
+        // The window's close button hides it; "Quit" (window or tray) really quits.
+        if ctx.input(|i| i.viewport().close_requested()) && self.tray.is_some() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+        self.sync_tray();
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let update = self.update.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let vm = ViewModel {
+            status: &self.status,
+            version: update::VERSION,
+            update: &update,
+            autostart: self.autostart,
+            message: self.message.as_deref(),
+        };
+        let actions = view::show(ui, &vm);
+        let ctx = ui.ctx().clone();
+        for a in actions {
+            self.apply(&ctx, a);
+        }
+    }
+}
+
+/// egui's bundled font covers Latin and Cyrillic, but device names can contain anything. Add
+/// Segoe UI (shipped with Windows, not bundled here) as a fallback when it is there.
+fn add_system_font(ctx: &egui::Context) {
+    let Some(windir) = std::env::var_os("WINDIR") else { return };
+    let Ok(bytes) = std::fs::read(std::path::Path::new(&windir).join("Fonts").join("segoeui.ttf")) else { return };
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("segoe-ui".to_owned(), Arc::new(egui::FontData::from_owned(bytes)));
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        if let Some(list) = fonts.families.get_mut(&family) {
+            list.push("segoe-ui".to_owned());
+        }
+    }
+    ctx.set_fonts(fonts);
+}

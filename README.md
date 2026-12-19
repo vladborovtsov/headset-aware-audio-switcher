@@ -1,6 +1,6 @@
 # headset-aware-audio-switcher
 
-Windows tray-less background tool: make the **PlayStation Link adapter** the default sound
+Windows background tool (command line **and** tray app): make the **PlayStation Link adapter** the default sound
 output **only while a headset is actually connected to it**, and switch back to the previous
 output (e.g. the TV) when the headset disconnects.
 
@@ -92,8 +92,31 @@ everything. Keep the exe somewhere writable (not under `Program Files`). On Linu
 same files live in `$XDG_CONFIG_HOME/headset-aware-audio-switcher` (default
 `~/.config/headset-aware-audio-switcher`).
 
-To start it with Windows, put a shortcut to the exe in `shell:startup` (or use Task
-Scheduler → "At log on"). It is a console program; it has no tray icon yet.
+To start the command-line version with Windows, put a shortcut to the exe in `shell:startup` (or
+use Task Scheduler -> "At log on"). It is a console program; for a tray icon use the GUI below.
+
+## GUI (tray app)
+
+`headset-aware-audio-switcher-gui.exe` ships in the same zip, next to the command-line exe, and
+does the same job with a window and a tray icon (built with [egui](https://github.com/emilk/egui)).
+The command-line exe stays exactly as it was.
+
+- **Tray icon**: green = headset connected, grey = none, amber = switching paused. Left-click
+  opens the window; the right-click menu has *Show window*, *Pause switching* and *Quit*.
+- **Window**: headset status, current output, a picker for **the output to use when no headset
+  is connected** (this is the "return to" device; choosing one applies it right away), *Pause
+  switching*, *Start with Windows*, an update button and a log.
+- **Closing the window hides it to the tray**; use *Quit* (window or tray menu) to stop it.
+  `--minimized` starts it hidden.
+- **Start with Windows** is opt-in and creates one shortcut (`headset-aware-audio-switcher.lnk`,
+  starting the GUI with `--minimized`) in your Startup folder (`shell:startup`). There is no
+  registry entry; delete the shortcut to undo. It points at the exe where it is now, so if you
+  move the exe, switch the option off and on again.
+- **Only one watcher at a time**: the GUI and the command-line `run` refuse to start while the
+  other is running, because two would fight over the default output.
+- It keeps its state in the same `appdata` folder next to the exe as the command-line tool.
+- If the window cannot open (machines without OpenGL 2, some remote sessions), a message says so;
+  the command-line `run` does the same job.
 
 ## Updating
 
@@ -108,8 +131,10 @@ confirmation (or use `--yes`), then:
 1. downloads the release archive from this repository's GitHub Releases only,
 2. checks it against the published SHA-256 file **and** an Ed25519 signature made with the
    project's release key (its public half is built into the program, see `src/update.rs`),
-3. only if both pass, swaps the exe: the running copy is renamed to `<exe>.old`, the new one
-   moved in, and `.old` is deleted on the next start. If anything fails, the old exe stays.
+3. only if both pass, swaps the programs: the zip holds both exes, and each one is renamed to
+   `<exe>.old` while the new one is moved in (`.old` is deleted on the next start). It is all or
+   nothing: if anything fails, the old exes stay. Updating from the command line also adds the GUI
+   exe next to it if it was not there yet. The GUI has the same update button in its window.
 
 Restart the program afterwards to run the new version. See [docs/RELEASING.md](docs/RELEASING.md)
 for how releases are made and signed.
@@ -123,6 +148,12 @@ src/switcher.rs    the switching policy, behind an AudioBackend trait (tested wi
 src/audio_win.rs   WASAPI enumeration, default-change notifications, IPolicyConfig  [Windows]
 src/hid_win.rs     HID feature reports via the hidapi crate                          [Windows]
 src/hid_linux.rs   same via /dev/hidraw, used to test against real hardware on Linux
+src/lib.rs         shared library: everything below except main.rs and gui/
+src/main.rs        the command-line program
+src/engine.rs      the watcher: events -> switcher -> status snapshot for UIs (tested)
+src/gui/           the egui tray app: view.rs (pure, tested headless), app.rs, tray.rs, autostart.rs  [Windows]
+src/single_instance.rs  one watcher at a time (named mutex)                          [Windows]
+src/update_task.rs background check / install glue shared by both programs           [Windows]
 src/store.rs       remembers the last non-adapter default; settings folder
 src/update.rs      release check, checksum + signature verification, exe swap (tested)
 src/http_win.rs    HTTPS transport for the updater via ureq + Windows SChannel       [Windows]
@@ -168,6 +199,6 @@ together with any binary you distribute.
 ## Releases
 
 Pushing a tag such as `v0.1.0` runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml), which
-tests, builds the MSVC Windows executable on GitHub's runners, and attaches a zip (exe,
+tests, builds the MSVC Windows executable on GitHub's runners, and attaches a zip (both exes,
 `LICENSE`, `THIRD-PARTY-LICENSES.md`) plus a SHA-256 checksum to the GitHub release. Prefer those
 over binaries built on someone's laptop. The exe is unsigned, so Windows SmartScreen may warn.
