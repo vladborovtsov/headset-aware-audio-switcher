@@ -84,7 +84,23 @@ pub fn show(ui: &mut Ui, vm: &ViewModel) -> Vec<Action> {
     let mut actions = Vec::new();
     let status = vm.status;
 
+    // The buttons live in a bottom panel so they stay visible however long the log is or how
+    // small the window is; everything else scrolls above them.
+    egui::Panel::bottom("buttons").show(ui, |ui| {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if ui.button("Hide to tray").clicked() {
+                actions.push(Action::HideToTray);
+            }
+            if ui.button("Quit").clicked() {
+                actions.push(Action::Quit);
+            }
+        });
+        ui.add_space(6.0);
+    });
+
     egui::CentralPanel::default().show(ui, |ui| {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.heading("Headset-aware audio switcher");
             ui.label(RichText::new(format!("v{}", vm.version)).weak());
@@ -150,21 +166,12 @@ pub fn show(ui: &mut Ui, vm: &ViewModel) -> Vec<Action> {
         ui.add_space(6.0);
 
         egui::CollapsingHeader::new("Log").show(ui, |ui| {
-            egui::ScrollArea::vertical().max_height(180.0).stick_to_bottom(true).auto_shrink([false, true]).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(200.0).stick_to_bottom(true).auto_shrink([false, true]).show(ui, |ui| {
                 for line in &status.log {
                     ui.monospace(line);
                 }
             });
         });
-        ui.add_space(6.0);
-
-        ui.horizontal(|ui| {
-            if ui.button("Hide to tray").clicked() {
-                actions.push(Action::HideToTray);
-            }
-            if ui.button("Quit").clicked() {
-                actions.push(Action::Quit);
-            }
         });
     });
     actions
@@ -318,6 +325,33 @@ mod tests {
         h.state_mut().message = Some("cannot write the shortcut".into());
         h.run();
         h.get_by_label("cannot write the shortcut");
+    }
+
+    #[test]
+    fn buttons_stay_visible_with_a_long_log_in_a_small_window() {
+        let mut s = sample();
+        for i in 0..300 {
+            s.log.push_back(format!("[{i:8.1}s] a fairly long log line that will not fit the window width at all"));
+        }
+        let mut h = Harness::builder().with_size(egui::vec2(420.0, 300.0)).build_ui_state(
+            |ui, st: &mut State| {
+                let vm = ViewModel { status: &st.status, version: "9.9.9", update: &st.update, autostart: false, message: None };
+                let a = show(ui, &vm);
+                st.actions.extend(a);
+            },
+            State { status: s, update: UpdateUi::Idle, autostart: false, message: None, actions: vec![] },
+        );
+        h.run();
+        h.get_by_label("Log").click(); // expand the log
+        h.run();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420.0, 300.0));
+        for name in ["Hide to tray", "Quit"] {
+            let r = h.get_by_label(name).rect();
+            assert!(screen.contains_rect(r), "{name} is outside the window: {r:?}");
+        }
+        h.get_by_label("Quit").click();
+        h.run();
+        assert_eq!(h.state().actions, vec![Action::Quit]);
     }
 
     #[test]
