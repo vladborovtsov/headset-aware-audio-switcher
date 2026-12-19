@@ -11,17 +11,25 @@ pub struct FileStore {
     legacy_path: PathBuf,
 }
 
+/// Base folder for settings: `%APPDATA%` on Windows, `~/.config` elsewhere.
+fn base_dir() -> PathBuf {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// `%APPDATA%\headset-aware-audio-switcher` (Windows) or `~/.config/headset-aware-audio-switcher`.
+pub fn config_dir() -> PathBuf {
+    base_dir().join("headset-aware-audio-switcher")
+}
+
 impl FileStore {
-    /// `%APPDATA%\headset-aware-audio-switcher\saved_default.txt` on Windows,
-    /// `~/.config/...` elsewhere.
+    /// `<config dir>/saved_default.txt`.
     pub fn default_location() -> Self {
-        let base = std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-            .unwrap_or_else(|| PathBuf::from("."));
         Self {
-            path: base.join("headset-aware-audio-switcher").join("saved_default.txt"),
-            legacy_path: base.join("psaudio-switch").join("saved_default.txt"),
+            path: config_dir().join("saved_default.txt"),
+            legacy_path: base_dir().join("psaudio-switch").join("saved_default.txt"),
         }
     }
 }

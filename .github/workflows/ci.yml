@@ -34,7 +34,28 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+
+      - name: Tag must match the version in Cargo.toml
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$v" -ne "${{ github.ref_name }}") {
+            Write-Error "tag ${{ github.ref_name }} does not match the Cargo.toml version $v"
+            exit 1
+          }
+          "VERSION=$v" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+
       - run: cargo build --locked --release
+
+      - name: Built exe reports the tagged version
+        shell: pwsh
+        run: |
+          $out = (& ./target/release/headset-aware-audio-switcher.exe --version) -join ""
+          if ($out -ne "headset-aware-audio-switcher $env:VERSION") {
+            Write-Error "exe says '$out', expected version $env:VERSION"
+            exit 1
+          }
+
       - name: Package
         shell: pwsh
         run: |
@@ -44,8 +65,31 @@ jobs:
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File "$name.zip.sha256" -Encoding ascii
           "ASSET=$name.zip" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+
+      # The in-app updater only installs archives signed with the key whose public half is
+      # PUBLIC_KEY_HEX in src/update.rs. Refuse to publish if the secret is missing or is a
+      # different key, because installed copies would then reject the release.
+      - name: Sign the archive
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$UPDATE_SIGNING_KEY" || { echo "::error::repository secret UPDATE_SIGNING_KEY is not set"; exit 1; }
+          trap 'rm -f signing-key.pem signature.bin' EXIT
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > signing-key.pem
+          PUBLIC=$(openssl pkey -in signing-key.pem -pubout -outform DER | tail -c 32 | od -An -tx1 -v | tr -d ' \n')
+          EMBEDDED=$(grep -oE 'PUBLIC_KEY_HEX: &str = "[0-9a-f]{64}"' src/update.rs | grep -oE '[0-9a-f]{64}')
+          if [ "$PUBLIC" != "$EMBEDDED" ]; then
+            echo "::error::UPDATE_SIGNING_KEY does not match PUBLIC_KEY_HEX in src/update.rs"
+            exit 1
+          fi
+          openssl pkeyutl -sign -rawin -inkey signing-key.pem -in "$ASSET" -out signature.bin
+          od -An -tx1 -v signature.bin | tr -d ' \n' > "$ASSET.sig"
+          test "$(wc -c < "$ASSET.sig")" -eq 128
+
       - name: Publish
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" "$env:ASSET" "$env:ASSET.sha256" --title "${{ github.ref_name }}" --generate-notes
+        run: gh release create "${{ github.ref_name }}" "$env:ASSET" "$env:ASSET.sha256" "$env:ASSET.sig" --title "${{ github.ref_name }}" --generate-notes

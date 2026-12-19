@@ -48,7 +48,7 @@ Cross-compiling from Linux (what produced `dist/headset-aware-audio-switcher.exe
 (`gcc-mingw-w64-x86-64` on Debian/Ubuntu), `rustup target add x86_64-pc-windows-gnu`, then
 `cargo build --release --target x86_64-pc-windows-gnu`. The exe only imports Windows system DLLs.
 
-Run the tests (they cover the decoding, debouncing and switching policy; no hardware needed):
+Run the tests (they cover decoding, debouncing, the switching policy and the update logic; no hardware or network needed):
 
 ```powershell
 cargo test
@@ -62,11 +62,16 @@ headset-aware-audio-switcher run             # watch the headset and switch the 
 headset-aware-audio-switcher monitor         # only print headset state changes, never touches audio
 headset-aware-audio-switcher status          # print the headset state once (exit 0 connected, 1 not, 2 unreadable)
 headset-aware-audio-switcher devices         # list output devices, marking the default and the adapter
+headset-aware-audio-switcher update          # look for a newer release and, after asking, install it
+headset-aware-audio-switcher --version       # print the version
 
 --adapter-name <text>          # output whose name contains this is "the adapter"
                                # (case-insensitive, default: "playstation link")
 --interval-ms <n>              # poll interval, default 250
 --debounce <n>                 # identical samples needed to accept a change, default 2
+--no-update-check              # 'run': do not look for new releases in the background
+--check                        # 'update': only report (exit 0 up to date, 10 update available)
+-y, --yes                      # 'update': install without asking
 ```
 
 First thing to try on Windows, before `run`:
@@ -85,6 +90,25 @@ survives restarts even if the adapter is already the default when the tool start
 To start it with Windows, put a shortcut to the exe in `shell:startup` (or use Task
 Scheduler → "At log on"). It is a console program; it has no tray icon yet.
 
+## Updating
+
+While `run` is active it asks GitHub about once a day whether a newer release exists, and prints
+a line such as `update available: 0.2.0 (you have 0.1.0). Run ... update to install it.` It
+**never installs anything by itself.** Turn the check off with `--no-update-check`. The request
+goes to `api.github.com` and carries only the program name and version.
+
+`headset-aware-audio-switcher update` shows the new version and release page, asks for
+confirmation (or use `--yes`), then:
+
+1. downloads the release archive from this repository's GitHub Releases only,
+2. checks it against the published SHA-256 file **and** an Ed25519 signature made with the
+   project's release key (its public half is built into the program, see `src/update.rs`),
+3. only if both pass, swaps the exe: the running copy is renamed to `<exe>.old`, the new one
+   moved in, and `.old` is deleted on the next start. If anything fails, the old exe stays.
+
+Restart the program afterwards to run the new version. See [docs/RELEASING.md](docs/RELEASING.md)
+for how releases are made and signed.
+
 ## Layout
 
 ```text
@@ -94,7 +118,10 @@ src/switcher.rs    the switching policy, behind an AudioBackend trait (tested wi
 src/audio_win.rs   WASAPI enumeration, default-change notifications, IPolicyConfig  [Windows]
 src/hid_win.rs     HID feature reports via the hidapi crate                          [Windows]
 src/hid_linux.rs   same via /dev/hidraw, used to test against real hardware on Linux
-src/store.rs       remembers the last non-adapter default
+src/store.rs       remembers the last non-adapter default; settings folder
+src/update.rs      release check, checksum + signature verification, exe swap (tested)
+src/http_win.rs    HTTPS transport for the updater via ureq + Windows SChannel       [Windows]
+scripts/           gen-third-party.py regenerates THIRD-PARTY-LICENSES.md
 docs/OBSERVATIONS.md   what the adapter does, measured
 research/          Python scripts and raw captures used to find all of the above
 ```
