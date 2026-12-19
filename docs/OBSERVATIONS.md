@@ -187,7 +187,7 @@ Other things tried: `lsusb -v`, `/proc/asound/card2/*`, `udevadm monitor`. `usbm
 
 ### Result of the first Windows run
 
-Run with the first Windows build (then named `psaudio-switch.exe`; hidapi native backend) on the author's Windows PC with a
+Run with `headset-aware-audio-switcher.exe` (hidapi native backend) on the author's Windows PC with a
 PULSE Elite: the adapter's `0x82`/`0xA0` reports were readable, `01 10` appeared on connect
 (1 s after the name) and `01 20` on power-off, matching the Linux captures, and the default
 output moved to the adapter on connect and was restored afterwards. The multi-collection

@@ -84,8 +84,13 @@ First thing to try on Windows, before `run`:
 3. `headset-aware-audio-switcher monitor` — turn the headset on and off and watch the lines.
 4. `headset-aware-audio-switcher run`.
 
-The remembered output is stored in `%APPDATA%\headset-aware-audio-switcher\saved_default.txt`, so it
-survives restarts even if the adapter is already the default when the tool starts.
+The remembered output is stored in `appdata\saved_default.txt` **next to the exe**, so it survives
+restarts even if the adapter is already the default when the tool starts. The program keeps all
+its state there (`saved_default.txt` and `update_state.txt`) and never writes to `%APPDATA%` or
+the registry, so deleting the `appdata` folder resets it and moving the exe folder moves
+everything. Keep the exe somewhere writable (not under `Program Files`). On Linux and macOS the
+same files live in `$XDG_CONFIG_HOME/headset-aware-audio-switcher` (default
+`~/.config/headset-aware-audio-switcher`).
 
 To start it with Windows, put a shortcut to the exe in `shell:startup` (or use Task
 Scheduler → "At log on"). It is a console program; it has no tray icon yet.
@@ -144,7 +149,7 @@ research/          Python scripts and raw captures used to find all of the above
   machine it was tried on; other drivers or Windows versions may behave differently.
 - **First run.** If the adapter is already the default when the tool starts and no previous
   output has been remembered, it does not guess where to go. Pick your normal output once
-  (e.g. the TV); it is remembered in `%APPDATA%\headset-aware-audio-switcher\saved_default.txt`.
+  (e.g. the TV); it is remembered in `appdata\saved_default.txt` next to the exe.
 - **`IPolicyConfig` is undocumented.** It has worked unchanged since Windows 7, but Microsoft
   could change it.
 - **Earbuds: one ear leaving a pair is not detected** (the adapter keeps reporting the link

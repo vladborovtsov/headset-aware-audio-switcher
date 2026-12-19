@@ -3,3 +3,5 @@
 __pycache__/
 # unredacted captures from the author's own adapter
 /research/captures.private/
+# state folder created next to the exe when run from the repo
+appdata/
