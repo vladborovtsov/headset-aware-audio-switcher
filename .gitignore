@@ -1,0 +1,5 @@
+/target
+/dist
+__pycache__/
+# unredacted captures from the author's own adapter
+/research/captures.private/

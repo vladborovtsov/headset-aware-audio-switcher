@@ -1,0 +1,35 @@
+[package]
+name = "headset-aware-audio-switcher"
+version = "0.1.0"
+edition = "2021"
+description = "Stops USB headset dongles from hijacking your default audio devices. Switches the output (and later the microphone) to the dongle only while a headset is actually connected, then restores your previous devices, e.g. TV speakers. Windows, Rust. Supports PlayStation Link (PULSE Elite/Explore); more dongles planned."
+license = "MIT"
+readme = "README.md"
+publish = false
+
+[dependencies]
+
+# HID access and audio switching are Windows-only; the detection core is plain Rust.
+[target.'cfg(windows)'.dependencies]
+hidapi = { version = "2", default-features = false, features = ["windows-native"] }
+windows-core = "0.58"
+windows = { version = "0.58", features = [
+    "implement",
+    "Win32_Foundation",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Media_Audio",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
+
+# On Linux the same poller can talk to /dev/hidrawN, which lets the detection be tested
+# against real hardware without a Windows machine.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1
