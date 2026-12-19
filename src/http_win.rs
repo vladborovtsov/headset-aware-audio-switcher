@@ -1,6 +1,6 @@
 //! HTTPS transport for the updater, on `ureq` with the Windows certificate store (SChannel).
 
-use crate::update::{Http, VERSION};
+use crate::update::{self, Http, VERSION};
 use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,7 +30,15 @@ impl Http for UreqHttp {
             .set("User-Agent", &format!("headset-aware-audio-switcher/{VERSION}"))
             .set("Accept", "application/vnd.github+json")
             .call()
-            .map_err(|e| format!("request failed: {e}"))?;
+            .map_err(|e| match e {
+                ureq::Error::Status(code, resp) => update::describe_http_error(
+                    code,
+                    resp.header("x-ratelimit-remaining"),
+                    resp.header("x-ratelimit-reset"),
+                    update::now_secs(),
+                ),
+                other => format!("request failed: {other}"),
+            })?;
         let mut body = Vec::new();
         response
             .into_reader()

@@ -297,6 +297,28 @@ pub fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Turn an HTTP error status from GitHub into a message a person can act on.
+/// `remaining` and `reset_epoch` are the `x-ratelimit-remaining` / `x-ratelimit-reset` headers.
+pub fn describe_http_error(status: u16, remaining: Option<&str>, reset_epoch: Option<&str>, now: u64) -> String {
+    let rate_limited = status == 429 || (status == 403 && remaining.map(str::trim) == Some("0"));
+    if rate_limited {
+        let wait = reset_epoch
+            .and_then(|r| r.trim().parse::<u64>().ok())
+            .map(|reset| format!("about {} minute(s)", (reset.saturating_sub(now) + 59) / 60))
+            .unwrap_or_else(|| "a while".to_string());
+        return format!(
+            "GitHub's request limit is used up (anonymous clients get 60 requests per hour per network address, \
+             shared by everything on your network). Try again in {wait}."
+        );
+    }
+    match status {
+        404 => "not found on GitHub (no published release yet?)".to_string(),
+        401 | 403 => format!("GitHub refused the request (status {status})"),
+        500..=599 => format!("GitHub had a problem (status {status}); try again later"),
+        _ => format!("GitHub answered with status {status}"),
+    }
+}
+
 /// One-line notice shown when a newer version exists.
 pub fn notice(current: &Version, latest: &Version) -> String {
     format!(
@@ -527,6 +549,31 @@ mod tests {
         assert!(!exe.exists());
         assert!(!sibling(&exe, ".new").exists());
         let _ = fs::remove_dir_all(d);
+    }
+
+    // ---- HTTP error messages --------------------------------------------------------------
+
+    #[test]
+    fn explains_rate_limits() {
+        let m = describe_http_error(403, Some("0"), Some("1000600"), 1000000);
+        assert!(m.contains("request limit"), "{m}");
+        assert!(m.contains("10 minute(s)"), "{m}");
+        // Rounds up, never says 0 minutes while still limited.
+        assert!(describe_http_error(403, Some("0"), Some("1000001"), 1000000).contains("1 minute(s)"));
+        // Reset already in the past, header missing or unreadable.
+        assert!(describe_http_error(403, Some("0"), Some("999"), 1000000).contains("0 minute(s)"));
+        assert!(describe_http_error(429, None, None, 0).contains("a while"));
+        assert!(describe_http_error(403, Some("0"), Some("soon"), 0).contains("a while"));
+    }
+
+    #[test]
+    fn other_statuses_get_plain_messages() {
+        // A 403 that is not a rate limit is a refusal, not "try again later".
+        assert!(describe_http_error(403, Some("12"), None, 0).contains("refused"));
+        assert!(describe_http_error(403, None, None, 0).contains("refused"));
+        assert!(describe_http_error(404, None, None, 0).contains("not found"));
+        assert!(describe_http_error(503, None, None, 0).contains("try again later"));
+        assert!(describe_http_error(418, None, None, 0).contains("418"));
     }
 
     // ---- background check bookkeeping -----------------------------------------------------
