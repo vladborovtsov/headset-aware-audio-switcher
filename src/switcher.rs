@@ -316,7 +316,7 @@ mod tests {
         // Adapter is already the default at start-up and nothing was ever remembered: do not
         // pick an arbitrary device, wait until the user chooses one.
         let m = Mock::default();
-        m.add("guitar-jack", false);
+        m.add("other-device", false);
         m.add("tv", false);
         m.add("ps", true);
         m.windows_sets_default("ps");
