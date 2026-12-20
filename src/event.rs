@@ -1,3 +1,4 @@
+use crate::dongle::DongleKind;
 use crate::headset::HeadsetState;
 
 /// A request from the user interface to the engine.
@@ -14,8 +15,8 @@ pub enum Command {
 /// Everything the main loop reacts to.
 #[derive(Debug, Clone)]
 pub enum Event {
-    /// Debounced headset state from the poller.
-    Headset(HeadsetState),
+    /// A dongle's debounced headset state.
+    Headset(DongleKind, HeadsetState),
     /// Windows changed the default output device.
     DefaultChanged,
     /// An output device was added, removed or changed state.

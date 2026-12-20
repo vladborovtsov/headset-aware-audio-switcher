@@ -10,7 +10,8 @@ Everything here was observed on **one dongle and one headset**, read-only, follo
 [RESEARCH-GUIDE.md](RESEARCH-GUIDE.md). Nothing was captured on Windows and nothing was taken from Sony
 documentation. The meanings below are inferred from before/after comparisons: observations, not a spec.
 
-**Status: researched, not supported by the program yet.** See "Detection rule" for what would be needed.
+**Status: supported by the program since the detector in `src/pulse.rs` was added; verified on Linux hardware
+only, not on Windows.** See "Detection rule".
 
 ## The dongle on USB
 
@@ -86,7 +87,7 @@ every time in the close-range runs (5 switch-ons, 4 switch-offs, all with the ex
 
 - **The state at start-up is unknown.** The dongle never reports unprompted, and the current state cannot be read.
   A program started while the headset is already on learns nothing until the next event (any button, mute, volume,
-  or link change counts). This is the main reason the dongle is not supported yet.
+  or link change counts). This is the main limit of the support: until the first event the program treats the dongle as "no headset".
 - **Weak links flap.** At a distance the link flaps (`5b` then `59`/`5a` every few seconds,
   `pulse_0d5e_out_of_range.log`). Short drops of about half a second produced reports; slight glitches produced none.
   A debounce is needed, and a flapping headset will look like "disconnected" part of the time.
@@ -100,17 +101,18 @@ every time in the close-range runs (5 switch-ons, 4 switch-offs, all with the ex
 
 ## Detection rule
 
-Not implemented. A candidate for a future detector:
+Implemented in [`src/pulse.rs`](../src/pulse.rs):
 
 ```text
 event b5 == 0x5a            -> connected
-event b5 == 0x5b            -> disconnected
+event b5 == 0x5b            -> disconnected, but only if no 0x5a follows within 2 s (grace)
 event b5 in 0x11..=0x15     -> connected (a button report only comes from a linked headset)
-before any event            -> unknown (do not switch)
+before any event            -> unknown, counted as "no headset" (the switcher does not switch)
 ```
 
-Treat `unknown` like "no headset" for switching, and debounce flapping. This needs an input-report reader
-next to the existing feature-report poller (the program currently polls; this dongle pushes).
+The 2 s grace exists because a weak link flaps (`0x5b` then `0x59`/`0x5a` a few seconds later) and switching
+the output twice for a flicker is worse than waiting; `--pulse-grace-ms` changes it. Several dongles at once
+are handled by the switcher (newest connected headset wins), not here.
 
 ## Method and tools
 

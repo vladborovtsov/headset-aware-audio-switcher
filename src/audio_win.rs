@@ -5,6 +5,7 @@
 
 #![allow(non_snake_case)] // COM method names
 
+use crate::dongle::{DongleKind, DongleNames};
 use crate::event::Event;
 use crate::switcher::{AudioBackend, Device};
 use std::ffi::c_void;
@@ -79,20 +80,20 @@ impl IMMNotificationClient_Impl for Notifier_Impl {
 pub struct WinAudio {
     enumerator: IMMDeviceEnumerator,
     policy: IPolicyConfig,
-    /// Lower-case substring matched against the endpoint's friendly name.
-    adapter_pattern: String,
+    /// Which endpoint name belongs to which dongle.
+    names: DongleNames,
     _client: Option<IMMNotificationClient>,
 }
 
 impl WinAudio {
     /// Initialises COM for the calling thread (multithreaded apartment) and connects to the
     /// audio services. Keep the returned value on that thread.
-    pub fn new(adapter_pattern: &str) -> Result<Self> {
+    pub fn new(names: DongleNames) -> Result<Self> {
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
             let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
             let policy: IPolicyConfig = CoCreateInstance(&CLSID_POLICY_CONFIG_CLIENT, None, CLSCTX_ALL)?;
-            Ok(Self { enumerator, policy, adapter_pattern: adapter_pattern.to_lowercase(), _client: None })
+            Ok(Self { enumerator, policy, names, _client: None })
         }
     }
 
@@ -120,8 +121,8 @@ impl WinAudio {
     fn describe(&self, dev: &IMMDevice) -> Result<Device> {
         let id = device_id(dev)?;
         let name = friendly_name(dev).unwrap_or_default();
-        let is_adapter = !self.adapter_pattern.is_empty() && name.to_lowercase().contains(&self.adapter_pattern);
-        Ok(Device { id, name, is_adapter })
+        let dongle = self.names.classify(&name);
+        Ok(Device { id, name, dongle })
     }
 }
 
@@ -158,12 +159,12 @@ impl AudioBackend for WinAudio {
         self.list_devices()
     }
 
-    fn find_adapter(&self) -> Option<Device> {
-        self.list_devices().into_iter().find(|d| d.is_adapter)
+    fn find_dongle(&self, kind: DongleKind) -> Option<Device> {
+        self.list_devices().into_iter().find(|d| d.dongle == Some(kind))
     }
 
     fn first_non_adapter(&self) -> Option<Device> {
-        self.list_devices().into_iter().find(|d| !d.is_adapter)
+        self.list_devices().into_iter().find(|d| d.dongle.is_none())
     }
 
     fn set_default(&self, id: &str) -> std::result::Result<(), String> {

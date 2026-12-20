@@ -1,18 +1,29 @@
 //! The switching policy, independent of the operating system.
 //!
-//! Goal: the adapter is the default output only while a headset is connected to it; otherwise
-//! the default is whatever the user last had (the "saved" device).
+//! Goal: a dongle's output is the default output only while a headset is connected to that dongle;
+//! otherwise the default is whatever the user last had (the "saved" device). With several dongles
+//! plugged in, the headset that connected last wins; when it goes away the previous one takes over
+//! again, and when none is left the saved output is restored.
 //!
 //! The rules are idempotent, so Windows' notifications about changes we caused ourselves do
 //! not need special handling.
 
+use crate::dongle::DongleKind;
 use std::fmt::Display;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
     pub id: String,
     pub name: String,
-    pub is_adapter: bool,
+    /// The dongle this output belongs to, if it is one of a dongle's outputs.
+    pub dongle: Option<DongleKind>,
+}
+
+impl Device {
+    /// True for an output that belongs to any dongle.
+    pub fn is_adapter(&self) -> bool {
+        self.dongle.is_some()
+    }
 }
 
 /// What the policy needs from the audio system.
@@ -21,9 +32,9 @@ pub trait AudioBackend {
     fn default_render(&self) -> Option<Device>;
     /// All active render devices.
     fn list(&self) -> Vec<Device>;
-    /// The adapter's render endpoint, if it is present and active.
-    fn find_adapter(&self) -> Option<Device>;
-    /// Any active render device that is not the adapter, used when nothing was saved.
+    /// A dongle's render endpoint, if it is present and active.
+    fn find_dongle(&self, kind: DongleKind) -> Option<Device>;
+    /// Any active render device that belongs to no dongle, used when nothing was saved.
     fn first_non_adapter(&self) -> Option<Device>;
     /// Make `id` the default for all roles.
     fn set_default(&self, id: &str) -> Result<(), String>;
@@ -39,7 +50,8 @@ pub struct Switcher<B: AudioBackend, S: SavedStore> {
     backend: B,
     store: S,
     saved: Option<String>,
-    headset: bool,
+    /// Dongles that have a headset connected, in the order they connected (last = newest).
+    connected: Vec<DongleKind>,
     /// When false the output is left alone (paused); state is still tracked.
     enabled: bool,
     log: Box<dyn Fn(&dyn Display)>,
@@ -48,13 +60,13 @@ pub struct Switcher<B: AudioBackend, S: SavedStore> {
 impl<B: AudioBackend, S: SavedStore> Switcher<B, S> {
     pub fn new(backend: B, store: S, log: Box<dyn Fn(&dyn Display)>) -> Self {
         let saved = store.load();
-        Self { backend, store, saved, headset: false, enabled: true, log }
+        Self { backend, store, saved, connected: Vec::new(), enabled: true, log }
     }
 
     /// Call once at start-up, before the first headset state arrives.
     pub fn init(&mut self) {
         if let Some(cur) = self.backend.default_render() {
-            if !cur.is_adapter {
+            if !cur.is_adapter() {
                 self.remember(&cur);
             }
         }
@@ -98,7 +110,7 @@ impl<B: AudioBackend, S: SavedStore> Switcher<B, S> {
             self.store.save(id);
             self.saved = Some(id.to_string());
         }
-        if !self.headset && self.enabled {
+        if self.connected.is_empty() && self.enabled {
             let already = self.backend.default_render().is_some_and(|d| d.id == id);
             if !already {
                 self.set(id);
@@ -106,9 +118,27 @@ impl<B: AudioBackend, S: SavedStore> Switcher<B, S> {
         }
     }
 
-    /// The headset state changed.
-    pub fn on_headset(&mut self, connected: bool) {
-        self.headset = connected;
+    /// The dongles with a headset connected, oldest first.
+    pub fn connected(&self) -> &[DongleKind] {
+        &self.connected
+    }
+
+    /// The dongle whose headset connected last, if any is connected.
+    pub fn newest(&self) -> Option<DongleKind> {
+        self.connected.last().copied()
+    }
+
+    /// A headset connected to, or disconnected from, `kind`. A headset that connects goes to the
+    /// front of the line; a repeated "connected" for a dongle that already had one changes nothing.
+    pub fn on_headset(&mut self, kind: DongleKind, connected: bool) {
+        let was = self.connected.contains(&kind);
+        if connected && !was {
+            self.connected.push(kind);
+        } else if !connected && was {
+            self.connected.retain(|k| *k != kind);
+        }
+        // Also runs when nothing changed: the first report of a dongle that has no headset still
+        // has to undo Windows picking its output at start-up. The rules are idempotent.
         self.reconcile();
     }
 
@@ -120,34 +150,45 @@ impl<B: AudioBackend, S: SavedStore> Switcher<B, S> {
     /// Windows says the default output changed.
     pub fn on_default_changed(&mut self) {
         let Some(cur) = self.backend.default_render() else { return };
-        if !cur.is_adapter {
-            // The user (or we) moved to a normal device: that is the one to return to.
-            self.remember(&cur);
-        } else if !self.headset && self.enabled {
-            // Windows auto-selected the freshly plugged-in adapter, but no headset is on it.
-            (self.log)(&"adapter became default without a headset; switching back");
-            self.restore();
+        match cur.dongle {
+            None => {
+                // The user (or we) moved to a normal device: that is the one to return to.
+                self.remember(&cur);
+            }
+            Some(kind) if self.enabled && !self.connected.contains(&kind) => {
+                // Windows auto-selected a freshly plugged-in dongle that has no headset on it.
+                (self.log)(&format!("{} became default without a headset; switching away", kind.label()));
+                self.reconcile();
+            }
+            Some(_) => {}
         }
+    }
+
+    /// The output that should be the default right now: the newest connected headset's dongle that
+    /// has an output. A dongle that is connected but has no output yet (some only show one while a
+    /// headset is on) is skipped; it is picked up when its output appears.
+    fn target(&self) -> Option<(DongleKind, Device)> {
+        self.connected.iter().rev().find_map(|k| self.backend.find_dongle(*k).map(|d| (*k, d)))
     }
 
     fn reconcile(&mut self) {
         let cur = self.backend.default_render();
-        if self.headset {
-            if let Some(c) = cur.as_ref().filter(|c| !c.is_adapter) {
+        if !self.connected.is_empty() {
+            if let Some(c) = cur.as_ref().filter(|c| !c.is_adapter()) {
                 self.remember(c);
             }
             if !self.enabled {
                 return;
             }
-            if let Some(adapter) = self.backend.find_adapter() {
-                if cur.as_ref().map(|c| &c.id) != Some(&adapter.id) {
-                    (self.log)(&format!("headset connected: default output -> {}", adapter.name));
-                    self.set(&adapter.id);
+            if let Some((kind, dev)) = self.target() {
+                if cur.as_ref().map(|c| &c.id) != Some(&dev.id) {
+                    (self.log)(&format!("headset connected ({}): default output -> {}", kind.label(), dev.name));
+                    self.set(&dev.id);
                 }
             }
-            // No adapter endpoint yet: on_devices_changed() retries when it shows up.
-        } else if self.enabled && cur.as_ref().is_some_and(|c| c.is_adapter) {
-            (self.log)(&"headset not connected: leaving the adapter");
+            // No output yet: on_devices_changed() retries when it shows up.
+        } else if self.enabled && cur.as_ref().is_some_and(|c| c.is_adapter()) {
+            (self.log)(&"no headset connected: leaving the dongle's output");
             self.restore();
         }
     }
@@ -197,6 +238,9 @@ mod tests {
     use super::*;
     use crate::testing::{Mem, Mock};
 
+    const LINK: DongleKind = DongleKind::PsLink;
+    const PULSE: DongleKind = DongleKind::PsPulse;
+
     fn setup() -> (Mock, Mem, Switcher<Mock, Mem>) {
         let m = Mock::default();
         m.add("tv", false);
@@ -219,7 +263,7 @@ mod tests {
     #[test]
     fn plugging_in_without_headset_goes_back_to_tv() {
         let (m, mem, mut sw) = setup();
-        sw.on_headset(false);
+        sw.on_headset(LINK, false);
         plug_adapter(&m, &mut sw);
         assert_eq!(m.current().as_deref(), Some("tv"));
         assert_eq!(mem.load().as_deref(), Some("tv"));
@@ -228,20 +272,20 @@ mod tests {
     #[test]
     fn headset_connect_switches_and_disconnect_restores() {
         let (m, _mem, mut sw) = setup();
-        sw.on_headset(false);
+        sw.on_headset(LINK, false);
         plug_adapter(&m, &mut sw);
-        sw.on_headset(true);
+        sw.on_headset(LINK, true);
         assert_eq!(m.current().as_deref(), Some("ps"));
         sw.on_default_changed(); // echo of our own change
         assert_eq!(m.current().as_deref(), Some("ps"));
-        sw.on_headset(false);
+        sw.on_headset(LINK, false);
         assert_eq!(m.current().as_deref(), Some("tv"));
     }
 
     #[test]
     fn headset_connected_before_endpoint_appears() {
         let (m, _mem, mut sw) = setup();
-        sw.on_headset(true); // HID is up, audio endpoint not yet
+        sw.on_headset(LINK, true); // HID is up, audio endpoint not yet
         assert_eq!(m.current().as_deref(), Some("tv"));
         m.add("ps", true);
         sw.on_devices_changed();
@@ -251,10 +295,10 @@ mod tests {
     #[test]
     fn windows_auto_switch_is_left_alone_when_headset_already_connected() {
         let (m, _mem, mut sw) = setup();
-        sw.on_headset(true);
+        sw.on_headset(LINK, true);
         plug_adapter(&m, &mut sw);
         assert_eq!(m.current().as_deref(), Some("ps"));
-        sw.on_headset(false);
+        sw.on_headset(LINK, false);
         assert_eq!(m.current().as_deref(), Some("tv"));
     }
 
@@ -262,7 +306,7 @@ mod tests {
     fn manual_choice_while_headset_connected_is_respected_and_remembered() {
         let (m, mem, mut sw) = setup();
         plug_adapter(&m, &mut sw);
-        sw.on_headset(true);
+        sw.on_headset(LINK, true);
         assert_eq!(m.current().as_deref(), Some("ps"));
         // User picks the monitor on purpose.
         m.windows_sets_default("monitor");
@@ -271,7 +315,7 @@ mod tests {
         assert_eq!(mem.load().as_deref(), Some("monitor"));
         // Headset leaves: default is not the adapter, nothing to undo.
         let before = m.calls().len();
-        sw.on_headset(false);
+        sw.on_headset(LINK, false);
         assert_eq!(m.calls().len(), before);
         assert_eq!(m.current().as_deref(), Some("monitor"));
     }
@@ -282,8 +326,8 @@ mod tests {
         m.windows_sets_default("monitor");
         sw.on_default_changed();
         plug_adapter(&m, &mut sw);
-        sw.on_headset(true);
-        sw.on_headset(false);
+        sw.on_headset(LINK, true);
+        sw.on_headset(LINK, false);
         assert_eq!(m.current().as_deref(), Some("monitor"));
     }
 
@@ -291,9 +335,9 @@ mod tests {
     fn saved_device_that_vanished_falls_back() {
         let (m, _mem, mut sw) = setup();
         plug_adapter(&m, &mut sw);
-        sw.on_headset(true);
+        sw.on_headset(LINK, true);
         m.remove("tv"); // TV switched off / unplugged while the headset is in use
-        sw.on_headset(false);
+        sw.on_headset(LINK, false);
         assert_eq!(m.current().as_deref(), Some("monitor"));
     }
 
@@ -307,7 +351,7 @@ mod tests {
         mem.save("tv");
         let mut sw = Switcher::new(m.clone(), mem, Box::new(|_| {}));
         sw.init();
-        sw.on_headset(false);
+        sw.on_headset(LINK, false);
         assert_eq!(m.current().as_deref(), Some("tv"));
     }
 
@@ -322,15 +366,15 @@ mod tests {
         m.windows_sets_default("ps");
         let mut sw = Switcher::new(m.clone(), Mem::default(), Box::new(|_| {}));
         sw.init();
-        sw.on_headset(false);
+        sw.on_headset(LINK, false);
         assert_eq!(m.current().as_deref(), Some("ps"));
         assert!(m.calls().is_empty());
         // The user picks the TV; from then on it is the way back.
         m.windows_sets_default("tv");
         sw.on_default_changed();
-        sw.on_headset(true);
+        sw.on_headset(LINK, true);
         assert_eq!(m.current().as_deref(), Some("ps"));
-        sw.on_headset(false);
+        sw.on_headset(LINK, false);
         assert_eq!(m.current().as_deref(), Some("tv"));
     }
 
@@ -341,7 +385,7 @@ mod tests {
         m.windows_sets_default("ps");
         let mut sw = Switcher::new(m.clone(), Mem::default(), Box::new(|_| {}));
         sw.init();
-        sw.on_headset(false);
+        sw.on_headset(LINK, false);
         assert_eq!(m.current().as_deref(), Some("ps"));
         assert!(m.calls().is_empty());
     }
@@ -350,9 +394,9 @@ mod tests {
     fn repeated_events_do_not_repeat_switches() {
         let (m, _mem, mut sw) = setup();
         plug_adapter(&m, &mut sw);
-        sw.on_headset(true);
+        sw.on_headset(LINK, true);
         let n = m.calls().len();
-        sw.on_headset(true);
+        sw.on_headset(LINK, true);
         sw.on_devices_changed();
         sw.on_default_changed();
         assert_eq!(m.calls().len(), n);
@@ -363,10 +407,10 @@ mod tests {
         let (m, mem, mut sw) = setup();
         sw.set_enabled(false);
         plug_adapter(&m, &mut sw); // Windows auto-selects the adapter; we must not undo it
-        sw.on_headset(false);
+        sw.on_headset(LINK, false);
         assert_eq!(m.current().as_deref(), Some("ps"));
-        sw.on_headset(true);
-        sw.on_headset(false);
+        sw.on_headset(LINK, true);
+        sw.on_headset(LINK, false);
         assert!(m.calls().is_empty());
         // The user's own choice is still remembered while paused.
         m.windows_sets_default("monitor");
@@ -379,12 +423,12 @@ mod tests {
         let (m, _mem, mut sw) = setup();
         sw.set_enabled(false);
         plug_adapter(&m, &mut sw);
-        sw.on_headset(false);
+        sw.on_headset(LINK, false);
         assert_eq!(m.current().as_deref(), Some("ps"));
         sw.set_enabled(true); // adapter is default but no headset: leave it
         assert_eq!(m.current().as_deref(), Some("tv"));
         sw.set_enabled(false);
-        sw.on_headset(true);
+        sw.on_headset(LINK, true);
         assert_eq!(m.current().as_deref(), Some("tv"));
         sw.set_enabled(true); // headset present: take the adapter
         assert_eq!(m.current().as_deref(), Some("ps"));
@@ -393,7 +437,7 @@ mod tests {
     #[test]
     fn choosing_the_return_output_applies_it_when_no_headset() {
         let (m, mem, mut sw) = setup();
-        sw.on_headset(false);
+        sw.on_headset(LINK, false);
         sw.set_return_device("monitor");
         assert_eq!(m.current().as_deref(), Some("monitor"));
         assert_eq!(mem.load().as_deref(), Some("monitor"));
@@ -404,21 +448,140 @@ mod tests {
     fn choosing_the_return_output_during_a_call_only_remembers_it() {
         let (m, mem, mut sw) = setup();
         plug_adapter(&m, &mut sw);
-        sw.on_headset(true);
+        sw.on_headset(LINK, true);
         sw.set_return_device("monitor");
         assert_eq!(m.current().as_deref(), Some("ps"), "headset keeps the output");
         assert_eq!(mem.load().as_deref(), Some("monitor"));
-        sw.on_headset(false);
+        sw.on_headset(LINK, false);
         assert_eq!(m.current().as_deref(), Some("monitor"));
     }
 
     #[test]
     fn unknown_return_output_is_ignored() {
         let (m, mem, mut sw) = setup();
-        sw.on_headset(false);
+        sw.on_headset(LINK, false);
         sw.set_return_device("nope");
         assert_eq!(sw.saved(), Some("tv"));
         assert_eq!(mem.load().as_deref(), Some("tv"));
         assert!(m.calls().is_empty());
+    }
+
+    fn setup_two_dongles() -> (Mock, Mem, Switcher<Mock, Mem>) {
+        let (m, mem, mut sw) = setup();
+        m.add_for("ps", Some(LINK));
+        m.add_for("pulse", Some(PULSE));
+        sw.on_devices_changed();
+        (m, mem, sw)
+    }
+
+    #[test]
+    fn the_headset_that_connected_last_wins() {
+        let (m, _mem, mut sw) = setup_two_dongles();
+        sw.on_headset(LINK, true);
+        assert_eq!(m.current().as_deref(), Some("ps"));
+        sw.on_headset(PULSE, true);
+        assert_eq!(m.current().as_deref(), Some("pulse"));
+        assert_eq!(sw.newest(), Some(PULSE));
+        assert_eq!(sw.connected(), &[LINK, PULSE]);
+    }
+
+    #[test]
+    fn the_other_headset_takes_over_when_the_winner_leaves() {
+        let (m, _mem, mut sw) = setup_two_dongles();
+        sw.on_headset(LINK, true);
+        sw.on_headset(PULSE, true);
+        sw.on_headset(PULSE, false);
+        assert_eq!(m.current().as_deref(), Some("ps"), "the older headset is still on");
+        sw.on_headset(LINK, false);
+        assert_eq!(m.current().as_deref(), Some("tv"), "nobody left: back to the saved output");
+    }
+
+    #[test]
+    fn an_older_headset_leaving_changes_nothing() {
+        let (m, _mem, mut sw) = setup_two_dongles();
+        sw.on_headset(LINK, true);
+        sw.on_headset(PULSE, true);
+        let calls = m.calls().len();
+        sw.on_headset(LINK, false);
+        assert_eq!(m.current().as_deref(), Some("pulse"));
+        assert_eq!(m.calls().len(), calls);
+    }
+
+    #[test]
+    fn reconnecting_the_older_headset_makes_it_the_newest() {
+        let (m, _mem, mut sw) = setup_two_dongles();
+        sw.on_headset(LINK, true);
+        sw.on_headset(PULSE, true);
+        sw.on_headset(LINK, false);
+        sw.on_headset(LINK, true);
+        assert_eq!(m.current().as_deref(), Some("ps"));
+        assert_eq!(sw.connected(), &[PULSE, LINK]);
+    }
+
+    #[test]
+    fn a_repeated_connected_report_does_not_change_the_order() {
+        let (m, _mem, mut sw) = setup_two_dongles();
+        sw.on_headset(LINK, true);
+        sw.on_headset(PULSE, true);
+        sw.on_headset(LINK, true);
+        assert_eq!(m.current().as_deref(), Some("pulse"));
+        assert_eq!(sw.connected(), &[LINK, PULSE]);
+    }
+
+    #[test]
+    fn a_dongle_without_an_output_yet_is_skipped_until_it_appears() {
+        // Some dongles only show an audio output while a headset is on.
+        let (m, _mem, mut sw) = setup();
+        m.add_for("ps", Some(LINK));
+        sw.on_devices_changed();
+        sw.on_headset(LINK, true);
+        sw.on_headset(PULSE, true); // newest, but its output does not exist yet
+        assert_eq!(m.current().as_deref(), Some("ps"));
+        m.add_for("pulse", Some(PULSE));
+        sw.on_devices_changed();
+        assert_eq!(m.current().as_deref(), Some("pulse"));
+    }
+
+    #[test]
+    fn plugging_a_second_dongle_does_not_steal_the_output() {
+        let (m, _mem, mut sw) = setup();
+        m.add_for("ps", Some(LINK));
+        sw.on_devices_changed();
+        sw.on_headset(LINK, true);
+        // Windows selects the freshly plugged-in PULSE dongle, which has no headset.
+        m.add_for("pulse", Some(PULSE));
+        m.windows_sets_default("pulse");
+        sw.on_devices_changed();
+        sw.on_default_changed();
+        assert_eq!(m.current().as_deref(), Some("ps"));
+    }
+
+    #[test]
+    fn a_dongle_selected_by_windows_without_any_headset_goes_back_to_the_saved_output() {
+        let (m, _mem, mut sw) = setup_two_dongles();
+        m.windows_sets_default("pulse");
+        sw.on_default_changed();
+        assert_eq!(m.current().as_deref(), Some("tv"));
+    }
+
+    #[test]
+    fn manual_choice_of_another_dongle_output_is_left_alone() {
+        let (m, _mem, mut sw) = setup_two_dongles();
+        sw.on_headset(LINK, true);
+        sw.on_headset(PULSE, true);
+        m.windows_sets_default("ps"); // the user picks the older headset on purpose
+        sw.on_default_changed();
+        assert_eq!(m.current().as_deref(), Some("ps"));
+    }
+
+    #[test]
+    fn paused_with_two_dongles_changes_nothing() {
+        let (m, _mem, mut sw) = setup_two_dongles();
+        sw.set_enabled(false);
+        sw.on_headset(LINK, true);
+        sw.on_headset(PULSE, true);
+        assert!(m.calls().is_empty());
+        sw.set_enabled(true);
+        assert_eq!(m.current().as_deref(), Some("pulse"));
     }
 }

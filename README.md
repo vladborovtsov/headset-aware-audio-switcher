@@ -1,14 +1,18 @@
 # headset-aware-audio-switcher
 
-Windows background tool (command line **and** tray app): make the **PlayStation Link adapter** the default sound
-output **only while a headset is actually connected to it**, and switch back to the previous
-output (e.g. the TV) when the headset disconnects.
+Windows background tool (command line **and** tray app): make a headset dongle — the **PlayStation
+Link adapter** or the older **PULSE wireless dongle** — the default sound output **only while a
+headset is actually connected to it**, and switch back to the previous output (e.g. the TV) when
+the headset disconnects. Both dongles can be plugged in at once: **the headset that connected
+last gets the output**, and when it goes away the other one takes over if it is still on.
 
-Without it, Windows makes the adapter the default the moment it is plugged in — because it
+Without it, Windows makes a dongle the default the moment it is plugged in — because it
 enumerates as a USB audio device whether or not a headset is paired.
 
-> **Status:** works on a real Windows machine (headset connect -> adapter becomes the
-> default, disconnect -> previous output restored). Early version, see [Status](#status).
+> **Status:** the PlayStation Link adapter works on a real Windows machine (headset connect ->
+> adapter becomes the default, disconnect -> previous output restored). The PULSE dongle support
+> was developed from Linux captures only and is **not yet tried on Windows**. Early version, see
+> [Status](#status).
 
 ## Disclaimer
 
@@ -21,19 +25,30 @@ decompiled. Use at your own risk — see the [license](LICENSE).
 
 ## How it works
 
-1. **Detect the headset.** The adapter sends no events, so the tool polls two HID feature
-   reports (`0x82` link state, `0xA0` headset name) every 250 ms. How this was found, and the
-   values observed, are in [`docs/OBSERVATIONS.md`](docs/OBSERVATIONS.md).
+1. **Detect the headset**, separately for each dongle, because they behave differently:
+   - *PlayStation Link adapter*: it sends no events, so the tool polls two HID feature reports
+     (`0x82` link state, `0xA0` headset name) every 250 ms.
+     See [`docs/OBSERVATIONS.md`](docs/OBSERVATIONS.md).
+   - *PULSE wireless dongle*: its state cannot be read; it pushes an input report when the link or
+     a control changes, so the tool listens. A link that is lost counts as a disconnect only
+     after 2 s (`--pulse-grace-ms`), so a short drop does not flip the output. Right after
+     start-up its state is **unknown** until the headset reports something (switch it off and
+     on); until then it is treated as "no headset".
+     See [`docs/OBSERVATIONS-ps-pulse-dongle.md`](docs/OBSERVATIONS-ps-pulse-dongle.md).
 2. **Switch the output.** Windows has no supported API to change the default output device, so
    the tool uses the undocumented `IPolicyConfig` COM interface (same as SoundSwitch/NirCmd),
    and listens to `IMMNotificationClient` to see when Windows changes the default itself.
 3. **Policy** ([`src/switcher.rs`](src/switcher.rs)):
-   - Always remember the last default output that is *not* the adapter.
-   - Adapter becomes the default while no headset is connected (Windows' auto-switch on
-     plug-in) → switch straight back to the remembered device.
-   - Headset connects → make the adapter the default (all three roles).
-   - Headset disconnects → restore the remembered device.
-   - If you pick another output yourself while the headset is on, that choice is respected.
+   - Always remember the last default output that does *not* belong to a dongle.
+   - A dongle becomes the default while it has no headset (Windows' auto-switch on plug-in) →
+     switch straight back to the remembered device (or to the dongle whose headset is on).
+   - A headset connects → make that dongle's output the default (all three roles). With two
+     headsets on, the newest one wins.
+   - A headset disconnects → the other connected headset's dongle takes over; if none is left,
+     restore the remembered device.
+   - A dongle that only shows an audio output while a headset is on is fine: the switch happens
+     when its output appears.
+   - If you pick another output yourself while a headset is on, that choice is respected.
 
 ## Build
 
@@ -60,15 +75,17 @@ cargo test
 headset-aware-audio-switcher                 # same as 'run'
 headset-aware-audio-switcher run             # watch the headset and switch the default output
 headset-aware-audio-switcher monitor         # only print headset state changes, never touches audio
-headset-aware-audio-switcher status          # print the headset state once (exit 0 connected, 1 not, 2 unreadable)
-headset-aware-audio-switcher devices         # list output devices, marking the default and the adapter
+headset-aware-audio-switcher status          # print each dongle's state once (exit 0 connected, 1 none connected, 2 no dongle)
+headset-aware-audio-switcher devices         # list output devices, marking the default and each dongle's output
 headset-aware-audio-switcher update          # look for a newer release and, after asking, install it
 headset-aware-audio-switcher --version       # print the version
 
---adapter-name <text>          # output whose name contains this is "the adapter"
+--adapter-name <text>          # output whose name contains this is the PlayStation Link adapter's
                                # (case-insensitive, default: "playstation link")
---interval-ms <n>              # poll interval, default 250
+--pulse-name <text>            # same for the PULSE dongle (default: "wireless headset")
+--interval-ms <n>              # PlayStation Link poll interval, default 250
 --debounce <n>                 # identical samples needed to accept a change, default 2
+--pulse-grace-ms <n>           # PULSE: a lost link must last this long to count, default 2000
 --no-update-check              # 'run': do not look for new releases in the background
 --check                        # 'update': only report (exit 0 up to date, 10 update available)
 -y, --yes                      # 'update': install without asking
@@ -76,12 +93,14 @@ headset-aware-audio-switcher --version       # print the version
 
 First thing to try on Windows, before `run`:
 
-1. `headset-aware-audio-switcher devices` — the adapter's output should be tagged `adapter`. If it is not,
-   look at the name Windows gave it and pass `--adapter-name "<part of that name>"`.
-2. `headset-aware-audio-switcher status` — with the headset on, expect `CONNECTED`; with it off,
-   `disconnected`. If it says `adapter not readable`, the HID path could not be opened
-   (see [Known risks](#known-risks)).
-3. `headset-aware-audio-switcher monitor` — turn the headset on and off and watch the lines.
+1. `headset-aware-audio-switcher devices` — each dongle's output should be tagged with its name.
+   If it is not, look at the name Windows gave it and pass `--adapter-name "<part of that name>"`
+   (PlayStation Link) or `--pulse-name "<part of that name>"` (PULSE; the default `wireless headset`
+   is only a guess from the USB product name and has not been checked on Windows).
+2. `headset-aware-audio-switcher status` — with a PlayStation Link headset on, expect `CONNECTED`;
+   with it off, `disconnected`. The PULSE dongle only says that it is plugged in. If a dongle
+   says `not readable`, its HID path could not be opened (see [Known risks](#known-risks)).
+3. `headset-aware-audio-switcher monitor` — turn the headsets on and off and watch the lines.
 4. `headset-aware-audio-switcher run`.
 
 The remembered output is stored in `appdata\saved_default.txt` **next to the exe**, so it survives
@@ -103,7 +122,7 @@ The command-line exe stays exactly as it was.
 
 - **Tray icon**: green = headset connected, grey = none, amber = switching paused. Left-click
   opens the window; the right-click menu has *Show window*, *Pause switching* and *Quit*.
-- **Window**: headset status, current output, a picker for **the output to use when no headset
+- **Window**: headset status per dongle, current output, a picker for **the output to use when no headset
   is connected** (this is the "return to" device; choosing one applies it right away), *Pause
   switching*, *Start with Windows*, an update button and a log.
 - **Closing the window hides it to the tray**; use *Quit* (window or tray menu) to stop it.
@@ -142,11 +161,14 @@ for how releases are made and signed.
 ## Layout
 
 ```text
-src/headset.rs     decode feature reports -> headset state (pure, tested)
-src/poller.rs      polling loop + debouncer (tested)
+src/dongle.rs      the supported dongles and how their output names are matched
+src/headset.rs     PlayStation Link: decode feature reports -> headset state (pure, tested)
+src/poller.rs      PlayStation Link: polling loop + debouncer (tested)
+src/pulse.rs       PULSE dongle: decode input reports, track link up/down with a grace time (tested)
+src/detect.rs      one detector thread per dongle
 src/switcher.rs    the switching policy, behind an AudioBackend trait (tested with a mock)
 src/audio_win.rs   WASAPI enumeration, default-change notifications, IPolicyConfig  [Windows]
-src/hid_win.rs     HID feature reports via the hidapi crate                          [Windows]
+src/hid_win.rs     HID feature / input reports via the hidapi crate                  [Windows]
 src/hid_linux.rs   same via /dev/hidraw, used to test against real hardware on Linux
 src/lib.rs         shared library: everything below except main.rs and gui/
 src/main.rs        the command-line program
@@ -159,7 +181,7 @@ src/update.rs      release check, checksum + signature verification, exe swap (t
 src/http_win.rs    HTTPS transport for the updater via ureq + Windows SChannel       [Windows]
 scripts/           gen-third-party.py regenerates THIRD-PARTY-LICENSES.md
 docs/OBSERVATIONS.md   what the adapter does, measured
-docs/OBSERVATIONS-ps-pulse-dongle.md  the older PULSE dongle (054c:0d5e): researched, not supported yet
+docs/OBSERVATIONS-ps-pulse-dongle.md  the older PULSE dongle (054c:0d5e), measured
 docs/RESEARCH-GUIDE.md  how to research another dongle by hand (read-only method, checklist, traps)
 research/          Python scripts and raw captures used to find all of the above
 ```
@@ -185,6 +207,10 @@ research/          Python scripts and raw captures used to find all of the above
   (e.g. the TV); it is remembered in `appdata\saved_default.txt` next to the exe.
 - **`IPolicyConfig` is undocumented.** It has worked unchanged since Windows 7, but Microsoft
   could change it.
+- **PULSE dongle on Windows** has not been tried. Its input report `0xB0` sits in the HID collection
+  with usage page `0xFF01`, which Windows lists as a separate device; if the tool cannot open it,
+  `status` says `not readable`. Its state is unknown until the headset first reports something,
+  and the Windows output name is a guess (see above).
 - **Earbuds: one ear leaving a pair is not detected** (the adapter keeps reporting the link
   as up); the headset fully disconnecting is. Connection state does not distinguish ears.
 - **Another program holding the HID interface** (e.g. Sony's own software) should not block

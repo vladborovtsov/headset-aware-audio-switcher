@@ -1,4 +1,4 @@
-//! Decoding the adapter's feature reports into a headset state.
+//! The PlayStation Link adapter: decoding its feature reports into a headset state.
 //!
 //! See `docs/OBSERVATIONS.md` for how these values were found.
 
@@ -18,24 +18,31 @@ pub trait FeatureSource {
     fn get_feature(&mut self, report_id: u8) -> io::Result<Vec<u8>>;
 }
 
-/// What the adapter says about the headset behind it.
+/// What a dongle says about the headset behind it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeadsetState {
-    /// True while a headset link is up (`0x82` byte 1 == 1 and bit 4 of byte 2 set).
+    /// True while a headset link is up.
     pub connected: bool,
-    /// Headset name from report `0xA0`; empty when none is known.
+    /// Headset name when the dongle tells it; empty when none is known.
     pub name: String,
-    /// `0x82` byte 1 and byte 2, kept for logging.
-    pub b1: u8,
-    pub b2: u8,
-    /// False when the adapter could not be read at all (unplugged, no access).
+    /// The raw values the decision was based on, kept for logging.
+    pub detail: String,
+    /// False when the dongle could not be read at all (unplugged, no access).
     pub readable: bool,
+    /// False while the dongle is readable but has not said anything yet. Dongles that only
+    /// report changes (see `pulse.rs`) are in this state after start-up; `connected` is false.
+    pub known: bool,
 }
 
 impl HeadsetState {
-    /// State used when the adapter cannot be read.
+    /// State used when the dongle cannot be read.
     pub fn unreadable() -> Self {
-        Self { connected: false, name: String::new(), b1: 0, b2: 0, readable: false }
+        Self { connected: false, name: String::new(), detail: String::new(), readable: false, known: false }
+    }
+
+    /// A dongle that can be read but has not reported a state yet.
+    pub fn waiting() -> Self {
+        Self { connected: false, name: String::new(), detail: String::new(), readable: true, known: false }
     }
 
     /// Decode raw reports. `state` is report `0x82` (report id first), `name` is `0xA0`.
@@ -47,21 +54,27 @@ impl HeadsetState {
         let raw = name.get(1..).unwrap_or(&[]);
         let end = raw.iter().position(|&c| c == 0).unwrap_or(raw.len());
         let name = String::from_utf8_lossy(&raw[..end]).trim().to_string();
-        Self { connected, name, b1, b2, readable: true }
+        Self { connected, name, detail: format!("0x82 = {b1:02x} {b2:02x}"), readable: true, known: true }
     }
 }
 
 impl fmt::Display for HeadsetState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if !self.readable {
-            return write!(f, "adapter not readable");
+            return write!(f, "dongle not readable");
+        }
+        if !self.known {
+            return write!(f, "waiting for the first report");
         }
         let label = if self.connected { "CONNECTED" } else { "disconnected" };
         write!(f, "{label}")?;
         if !self.name.is_empty() {
             write!(f, " name={:?}", self.name)?;
         }
-        write!(f, " (0x82 = {:02x} {:02x})", self.b1, self.b2)
+        if !self.detail.is_empty() {
+            write!(f, " ({})", self.detail)?;
+        }
+        Ok(())
     }
 }
 

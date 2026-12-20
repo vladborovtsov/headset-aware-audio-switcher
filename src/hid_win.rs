@@ -6,8 +6,11 @@
 //! and keeps the first one that answers report 0x82.
 
 use crate::headset::{FeatureSource, PID, REPORT_STATE, VID};
+use crate::dongle::DongleKind;
+use crate::pulse::{ReportSource, USAGE_PAGE as PULSE_USAGE_PAGE};
 use hidapi::{HidApi, HidDevice};
 use std::io;
+use std::time::Duration;
 
 /// `HidD_GetFeature` insists on a buffer of exactly the collection's feature report length.
 /// The largest report in the vendor collection is 64 bytes (id + 63); the others are guesses
@@ -85,6 +88,35 @@ impl FeatureSource for HidSource {
                 }
                 Err(to_io(e))
             }
+        }
+    }
+}
+
+/// Listens for the PULSE dongle's input reports. Windows exposes every top-level HID collection
+/// as its own device; the report we need (`0xB0`) is in the one with usage page `0xFF01`.
+pub struct PulseSource {
+    dev: HidDevice,
+}
+
+pub fn open_pulse() -> io::Result<Box<dyn ReportSource>> {
+    let (vid, pid) = DongleKind::PsPulse.vid_pid();
+    let api = HidApi::new().map_err(to_io)?;
+    let info = api
+        .device_list()
+        .find(|d| d.vendor_id() == vid && d.product_id() == pid && d.usage_page() == PULSE_USAGE_PAGE)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "PULSE dongle HID interface not found"))?;
+    let dev = info.open_device(&api).map_err(to_io)?;
+    Ok(Box::new(PulseSource { dev }))
+}
+
+impl ReportSource for PulseSource {
+    fn read(&mut self, timeout: Duration) -> io::Result<Option<Vec<u8>>> {
+        let mut buf = [0u8; 64];
+        let ms = timeout.as_millis().min(i32::MAX as u128) as i32;
+        match self.dev.read_timeout(&mut buf, ms) {
+            Ok(0) => Ok(None),
+            Ok(n) => Ok(Some(buf[..n].to_vec())),
+            Err(e) => Err(to_io(e)),
         }
     }
 }

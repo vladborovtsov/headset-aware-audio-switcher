@@ -1,14 +1,18 @@
-//! headset-aware-audio-switcher — make the PlayStation Link adapter the default output only while a headset
-//! is actually connected to it, and go back to the previous output when it disconnects.
+//! headset-aware-audio-switcher — make a headset dongle (PlayStation Link adapter, older PULSE
+//! dongle) the default output only while a headset is actually connected to it, and go back to the
+//! previous output when none is. With several dongles the headset that connected last wins.
 
+use headset_aware_audio_switcher::detect::{self, DetectConfig};
+use headset_aware_audio_switcher::dongle::{DongleKind, DongleNames};
 use headset_aware_audio_switcher::engine::elapsed_secs;
 use headset_aware_audio_switcher::headset::read_state;
-use headset_aware_audio_switcher::open_hid;
-use headset_aware_audio_switcher::poller::{self, PollConfig};
-use headset_aware_audio_switcher::update;
+use headset_aware_audio_switcher::poller::PollConfig;
+use headset_aware_audio_switcher::pulse::PulseConfig;
+use headset_aware_audio_switcher::{open_hid, open_pulse, update};
 use std::fmt::Display;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Duration;
 
 fn log(msg: &dyn Display) {
@@ -16,17 +20,20 @@ fn log(msg: &dyn Display) {
 }
 
 const HELP: &str = "\
-headset-aware-audio-switcher - default output = PlayStation Link adapter only while a headset is connected
+headset-aware-audio-switcher - default output = a headset dongle only while a headset is connected to it
 
 USAGE:
     headset-aware-audio-switcher [COMMAND] [OPTIONS]
 
 COMMANDS:
-    run        Watch the headset and switch the default output (Windows). This is the default.
+    run        Watch the headsets and switch the default output (Windows). This is the default.
+               Supported: PlayStation Link adapter, older PULSE wireless dongle. If several
+               are plugged in, the headset that connected last gets the output.
     monitor    Only print headset state changes; never touches audio settings.
-    status     Print the headset state once. Exit code 0 = connected, 1 = not connected,
-               2 = adapter not readable.
-    devices    List active output devices and mark the default and the adapter (Windows).
+    status     Print each dongle's state once. Exit code 0 = a headset is connected, 1 = dongles
+               found but none connected (or the PULSE dongle, whose state cannot be read, only
+               reports changes: use 'monitor'), 2 = no dongle found.
+    devices    List active output devices and mark the default and each dongle's output (Windows).
     update     Check GitHub for a newer release and, after asking, install it (Windows).
                Releases are verified (SHA-256 + Ed25519 signature) before anything is replaced.
                With --check only report. Exit code 0 = up to date, 10 = update available.
@@ -35,9 +42,12 @@ COMMANDS:
 
 OPTIONS:
     --adapter-name <text>   Output device whose name contains this text (case-insensitive)
-                            is treated as the adapter.  [default: playstation link]
-    --interval-ms <n>       Poll interval.  [default: 250]
+                            belongs to the PlayStation Link adapter.  [default: playstation link]
+    --pulse-name <text>     Same for the older PULSE wireless dongle.  [default: wireless headset]
+    --interval-ms <n>       Poll interval of the PlayStation Link adapter.  [default: 250]
     --debounce <n>          Identical samples in a row needed to accept a change.  [default: 2]
+    --pulse-grace-ms <n>    The PULSE dongle must report a lost link for this long before it
+                            counts as a disconnect (short drops are ignored).  [default: 2000]
     --no-update-check       Do not look for new releases in the background while running.
                             By default 'run' asks GitHub about once a day and prints a notice;
                             it never installs anything by itself.
@@ -47,9 +57,10 @@ OPTIONS:
 
 struct Options {
     command: String,
-    adapter_name: String,
+    names: DongleNames,
     interval: Duration,
     debounce: u32,
+    pulse_grace: Duration,
     no_update_check: bool,
     check_only: bool,
     yes: bool,
@@ -58,9 +69,10 @@ struct Options {
 fn parse_args() -> Result<Options, String> {
     let mut opts = Options {
         command: String::new(),
-        adapter_name: "playstation link".into(),
+        names: DongleNames::default(),
         interval: Duration::from_millis(250),
         debounce: 2,
+        pulse_grace: PulseConfig::default().down_grace,
         no_update_check: false,
         check_only: false,
         yes: false,
@@ -69,7 +81,12 @@ fn parse_args() -> Result<Options, String> {
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
         match arg.as_str() {
-            "--adapter-name" => opts.adapter_name = value("--adapter-name")?,
+            "--adapter-name" => opts.names.ps_link = value("--adapter-name")?,
+            "--pulse-name" => opts.names.ps_pulse = value("--pulse-name")?,
+            "--pulse-grace-ms" => {
+                let ms: u64 = value("--pulse-grace-ms")?.parse().map_err(|_| "--pulse-grace-ms must be a number")?;
+                opts.pulse_grace = Duration::from_millis(ms);
+            }
             "--interval-ms" => {
                 let ms: u64 = value("--interval-ms")?.parse().map_err(|_| "--interval-ms must be a number")?;
                 opts.interval = Duration::from_millis(ms.max(20));
@@ -126,35 +143,57 @@ fn main() -> ExitCode {
 }
 
 fn status() -> ExitCode {
-    let state = open_hid().and_then(|mut src| read_state(src.as_mut()));
-    match state {
+    let mut connected = false;
+    let mut found = false;
+    match open_hid().and_then(|mut src| read_state(src.as_mut())) {
         Ok(s) => {
-            println!("{s}");
-            ExitCode::from(if s.connected { 0 } else { 1 })
+            found = true;
+            connected |= s.connected;
+            println!("{}: {s}", DongleKind::PsLink.label());
         }
-        Err(e) => {
-            println!("adapter not readable: {e}");
-            ExitCode::from(2)
+        Err(e) => println!("{}: not readable: {e}", DongleKind::PsLink.label()),
+    }
+    match open_pulse() {
+        Ok(_) => {
+            found = true;
+            println!(
+                "{}: plugged in. Its state cannot be read, it only reports changes; use 'monitor' to watch it.",
+                DongleKind::PsPulse.label()
+            );
         }
+        Err(e) => println!("{}: not readable: {e}", DongleKind::PsPulse.label()),
+    }
+    ExitCode::from(if connected {
+        0
+    } else if found {
+        1
+    } else {
+        2
+    })
+}
+
+fn detect_config(opts: &Options) -> DetectConfig {
+    DetectConfig {
+        poll: PollConfig { interval: opts.interval, debounce: opts.debounce },
+        pulse: PulseConfig { down_grace: opts.pulse_grace },
     }
 }
 
-fn poll_config(opts: &Options) -> PollConfig {
-    PollConfig { interval: opts.interval, debounce: opts.debounce }
-}
-
 fn monitor(opts: &Options) {
-    let stop = AtomicBool::new(false);
+    let stop = Arc::new(AtomicBool::new(false));
     log(&format_args!("headset-aware-audio-switcher {}", update::VERSION));
-    log(&"watching the adapter (Ctrl-C to stop)");
-    poller::run(&mut open_hid, &poll_config(opts), &stop, &mut |s| log(&format_args!("headset: {s}")));
+    log(&"watching the dongles (Ctrl-C to stop)");
+    let handles = detect::spawn(detect_config(opts), stop, Arc::new(|kind, s| log(&format_args!("{}: {s}", kind.label()))));
+    for h in handles {
+        let _ = h.join();
+    }
 }
 
 #[cfg(windows)]
 fn devices(opts: &Options) -> ExitCode {
     use headset_aware_audio_switcher::audio_win::WinAudio;
     use headset_aware_audio_switcher::switcher::AudioBackend;
-    let audio = match WinAudio::new(&opts.adapter_name) {
+    let audio = match WinAudio::new(opts.names.clone()) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("error: cannot open the Windows audio services: {e}");
@@ -167,10 +206,10 @@ fn devices(opts: &Options) -> ExitCode {
         if Some(&d.id) == default.as_ref() {
             tags.push("default");
         }
-        if d.is_adapter {
-            tags.push("adapter");
+        if let Some(kind) = d.dongle {
+            tags.push(kind.label());
         }
-        println!("{:<9} {}\n          {}", tags.join(","), d.name, d.id);
+        println!("{}  {}\n    {}", if tags.is_empty() { "-".to_string() } else { tags.join(", ") }, d.name, d.id);
     }
     ExitCode::SUCCESS
 }
@@ -203,7 +242,7 @@ fn run(opts: &Options) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let cfg = EngineConfig { adapter_name: opts.adapter_name.clone(), poll: poll_config(opts) };
+    let cfg = EngineConfig { names: opts.names.clone(), detect: detect_config(opts) };
     let handle = match engine::start(cfg, Arc::new(|line| println!("{line}")), Arc::new(|| {})) {
         Ok(h) => h,
         Err(e) => {

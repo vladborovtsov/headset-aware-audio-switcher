@@ -8,7 +8,10 @@ use crate::view::{self, Action, UpdateUi, ViewModel};
 use eframe::egui;
 use headset_aware_audio_switcher::engine::{self, EngineConfig, EngineHandle, Notify, Sink, Status};
 use headset_aware_audio_switcher::event::Command;
+use headset_aware_audio_switcher::detect::DetectConfig;
+use headset_aware_audio_switcher::dongle::DongleNames;
 use headset_aware_audio_switcher::poller::PollConfig;
+use headset_aware_audio_switcher::pulse::PulseConfig;
 use headset_aware_audio_switcher::update::{self, ExeKind};
 use headset_aware_audio_switcher::update_task::{self, UpdateEvent};
 use std::sync::mpsc::{channel, Receiver};
@@ -34,8 +37,11 @@ impl App {
         let notify: Notify = Arc::new(move || notify_ctx.request_repaint());
         let sink: Sink = Arc::new(|_| {}); // the window shows the log from the engine's status
         let cfg = EngineConfig {
-            adapter_name: args.adapter_name.clone(),
-            poll: PollConfig { interval: Duration::from_millis(250), debounce: 2 },
+            names: DongleNames { ps_link: args.adapter_name.clone(), ps_pulse: args.pulse_name.clone() },
+            detect: DetectConfig {
+                poll: PollConfig { interval: Duration::from_millis(250), debounce: 2 },
+                pulse: PulseConfig::default(),
+            },
         };
         let engine = engine::start(cfg, sink, notify)?;
 
@@ -141,7 +147,7 @@ impl App {
 
     fn sync_tray(&mut self) {
         let Some(tray) = self.tray.as_mut() else { return };
-        let connected = self.status.headset.as_ref().is_some_and(|h| h.connected);
+        let connected = self.status.active.is_some();
         let kind = if self.status.paused {
             IconKind::Paused
         } else if connected {

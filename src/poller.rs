@@ -1,4 +1,4 @@
-//! Polls the adapter and reports debounced state changes.
+//! Polls the PlayStation Link adapter and reports debounced state changes.
 
 use crate::headset::{read_state, FeatureSource, HeadsetState};
 use std::io;
@@ -34,6 +34,7 @@ impl Debouncer {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
 pub struct PollConfig {
     pub interval: Duration,
     /// Identical consecutive samples required before a change is reported.
@@ -73,7 +74,7 @@ mod tests {
     use super::*;
 
     fn st(connected: bool, b2: u8) -> HeadsetState {
-        HeadsetState { connected, name: String::new(), b1: connected as u8, b2, readable: true }
+        HeadsetState { connected, name: String::new(), detail: b2.to_string(), readable: true, known: true }
     }
 
     #[test]

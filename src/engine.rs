@@ -5,10 +5,11 @@
 //! wires it to the real audio system and the HID poller on background threads; both the CLI
 //! `run` command and the GUI use it.
 
+use crate::dongle::DongleKind;
 use crate::event::{Command, Event};
 use crate::headset::HeadsetState;
 use crate::switcher::{AudioBackend, Device, SavedStore, Switcher};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Display;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::sync::OnceLock;
@@ -20,13 +21,16 @@ pub const LOG_LINES: usize = 200;
 /// What a user interface shows. Replaced piecewise by the engine thread; read by cloning.
 #[derive(Debug, Clone, Default)]
 pub struct Status {
-    /// Last debounced headset state (`None` until the first poll).
-    pub headset: Option<HeadsetState>,
+    /// Last debounced state of every dongle that has reported (none until its first report).
+    pub headsets: BTreeMap<DongleKind, HeadsetState>,
+    /// The dongle whose headset connected last (the one that owns the output), if any is connected.
+    pub active: Option<DongleKind>,
     pub default_output: Option<Device>,
     /// Id of the output restored when no headset is connected.
     pub saved: Option<String>,
     /// Active output devices.
     pub devices: Vec<Device>,
+    /// True while at least one dongle has an output device.
     pub adapter_present: bool,
     pub paused: bool,
     /// False once the engine has stopped.
@@ -82,7 +86,7 @@ pub struct Core<B: AudioBackend, S: SavedStore> {
     status: Shared,
     notify: Notify,
     logger: Logger,
-    last_connected: Option<bool>,
+    last_connected: BTreeMap<DongleKind, bool>,
 }
 
 impl<B: AudioBackend, S: SavedStore> Core<B, S> {
@@ -91,7 +95,7 @@ impl<B: AudioBackend, S: SavedStore> Core<B, S> {
         let for_switcher = logger.clone();
         let sw = Switcher::new(backend, store, Box::new(move |m| for_switcher.line(m)));
         lock(&status).running = true;
-        Self { sw, status, notify, logger, last_connected: None }
+        Self { sw, status, notify, logger, last_connected: BTreeMap::new() }
     }
 
     pub fn logger(&self) -> &Logger {
@@ -107,14 +111,16 @@ impl<B: AudioBackend, S: SavedStore> Core<B, S> {
     /// Handle one event; returns false when the engine should stop.
     pub fn handle(&mut self, ev: Event) -> bool {
         match ev {
-            Event::Headset(s) => {
-                self.logger.line(&format_args!("headset: {s}"));
+            Event::Headset(kind, s) => {
+                self.logger.line(&format_args!("{}: {s}", kind.label()));
                 let connected = s.connected;
-                lock(&self.status).headset = Some(s);
-                // Only the connected/not-connected edge matters, not name or flag changes.
-                if self.last_connected != Some(connected) {
-                    self.last_connected = Some(connected);
-                    self.sw.on_headset(connected);
+                lock(&self.status).headsets.insert(kind, s);
+                // Only the connected/not-connected edge matters, not name or detail changes.
+                if self.last_connected.insert(kind, connected) != Some(connected) {
+                    self.sw.on_headset(kind, connected);
+                    if let Some(active) = self.sw.newest() {
+                        self.logger.line(&format_args!("headset in use: {}", active.label()));
+                    }
                 }
             }
             Event::DefaultChanged => self.sw.on_default_changed(),
@@ -138,9 +144,11 @@ impl<B: AudioBackend, S: SavedStore> Core<B, S> {
         let devices = self.sw.backend().list();
         let saved = self.sw.saved().map(str::to_string);
         let paused = !self.sw.enabled();
+        let active = self.sw.newest();
         {
             let mut st = lock(&self.status);
-            st.adapter_present = devices.iter().any(|d| d.is_adapter);
+            st.adapter_present = devices.iter().any(|d| d.is_adapter());
+            st.active = active;
             st.default_output = default_output;
             st.devices = devices;
             st.saved = saved;
@@ -161,23 +169,24 @@ pub use win::{start, EngineConfig, EngineHandle};
 mod win {
     use super::*;
     use crate::audio_win::WinAudio;
-    use crate::poller::{self, PollConfig};
+    use crate::detect::{self, DetectConfig};
+    use crate::dongle::DongleNames;
     use crate::store::FileStore;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{channel, Sender};
     use std::thread::JoinHandle;
 
     pub struct EngineConfig {
-        /// Output device whose name contains this text (case-insensitive) is the adapter.
-        pub adapter_name: String,
-        pub poll: PollConfig,
+        /// Which output device name belongs to which dongle.
+        pub names: DongleNames,
+        pub detect: DetectConfig,
     }
 
     /// Controls a running engine. Dropping it does not stop the engine; send [`Command::Quit`].
     pub struct EngineHandle {
         tx: Sender<Event>,
         status: Shared,
-        stop_poller: Arc<AtomicBool>,
+        stop_detectors: Arc<AtomicBool>,
         join: Option<JoinHandle<()>>,
     }
 
@@ -193,7 +202,7 @@ mod win {
         /// Ask the engine to stop and wait for it.
         pub fn quit(mut self) {
             self.send(Command::Quit);
-            self.stop_poller.store(true, Ordering::Relaxed);
+            self.stop_detectors.store(true, Ordering::Relaxed);
             if let Some(j) = self.join.take() {
                 let _ = j.join();
             }
@@ -212,14 +221,14 @@ mod win {
         let status: Shared = Arc::new(Mutex::new(Status::default()));
         let (tx, rx) = channel::<Event>();
         let (ready_tx, ready_rx) = channel::<Result<(), String>>();
-        let stop_poller = Arc::new(AtomicBool::new(false));
+        let stop_detectors = Arc::new(AtomicBool::new(false));
 
         let thread_status = status.clone();
         let thread_tx = tx.clone();
-        let thread_stop = stop_poller.clone();
+        let thread_stop = stop_detectors.clone();
         let join = std::thread::spawn(move || {
             // COM objects must stay on the thread that created them.
-            let mut audio = match WinAudio::new(&cfg.adapter_name) {
+            let mut audio = match WinAudio::new(cfg.names.clone()) {
                 Ok(a) => a,
                 Err(e) => return drop(ready_tx.send(Err(format!("cannot open the Windows audio services: {e}")))),
             };
@@ -229,13 +238,14 @@ mod win {
             let mut core = Core::new(audio, FileStore::default_location(), thread_status, sink, notify);
             core.init();
 
-            let poll_tx = thread_tx;
-            let poll_cfg = cfg.poll;
-            std::thread::spawn(move || {
-                poller::run(&mut crate::open_hid, &poll_cfg, &thread_stop, &mut |s| {
-                    let _ = poll_tx.send(Event::Headset(s.clone()));
-                });
-            });
+            let detect_tx = thread_tx;
+            detect::spawn(
+                cfg.detect,
+                thread_stop,
+                Arc::new(move |kind, s| {
+                    let _ = detect_tx.send(Event::Headset(kind, s.clone()));
+                }),
+            );
             let _ = ready_tx.send(Ok(()));
 
             for ev in rx {
@@ -246,7 +256,7 @@ mod win {
         });
 
         match ready_rx.recv() {
-            Ok(Ok(())) => Ok(EngineHandle { tx, status, stop_poller, join: Some(join) }),
+            Ok(Ok(())) => Ok(EngineHandle { tx, status, stop_detectors, join: Some(join) }),
             Ok(Err(e)) => Err(e),
             Err(_) => Err("the watcher stopped while starting".to_string()),
         }
@@ -288,12 +298,21 @@ mod tests {
         Rig { m, mem, status, core, notified, printed }
     }
 
-    fn headset(connected: bool) -> Event {
+    fn state(connected: bool) -> HeadsetState {
         let mut s = HeadsetState::unreadable();
         s.readable = true;
+        s.known = true;
         s.connected = connected;
         s.name = "PULSE Elite".into();
-        Event::Headset(s)
+        s
+    }
+
+    fn headset(connected: bool) -> Event {
+        Event::Headset(DongleKind::PsLink, state(connected))
+    }
+
+    fn pulse(connected: bool) -> Event {
+        Event::Headset(DongleKind::PsPulse, state(connected))
     }
 
     #[test]
@@ -310,7 +329,8 @@ mod tests {
 
         r.core.handle(headset(true));
         let st = lock(&r.status).clone();
-        assert!(st.headset.as_ref().unwrap().connected);
+        assert!(st.headsets[&DongleKind::PsLink].connected);
+        assert_eq!(st.active, Some(DongleKind::PsLink));
         assert_eq!(st.default_output.unwrap().id, "ps");
 
         r.core.handle(headset(false));
@@ -368,5 +388,39 @@ mod tests {
         let calls = r.m.calls().len();
         r.core.handle(headset(true));
         assert_eq!(r.m.calls().len(), calls);
+    }
+
+    #[test]
+    fn two_dongles_the_newest_headset_owns_the_output() {
+        let mut r = rig();
+        r.m.add_for("ps", Some(DongleKind::PsLink));
+        r.m.add_for("pulse", Some(DongleKind::PsPulse));
+        r.core.handle(Event::DevicesChanged);
+
+        r.core.handle(headset(true));
+        r.core.handle(pulse(true));
+        let st = lock(&r.status).clone();
+        assert_eq!(st.active, Some(DongleKind::PsPulse));
+        assert_eq!(st.default_output.unwrap().id, "pulse");
+        assert!(st.headsets[&DongleKind::PsLink].connected && st.headsets[&DongleKind::PsPulse].connected);
+
+        r.core.handle(pulse(false));
+        let st = lock(&r.status).clone();
+        assert_eq!(st.active, Some(DongleKind::PsLink));
+        assert_eq!(st.default_output.unwrap().id, "ps");
+
+        r.core.handle(headset(false));
+        let st = lock(&r.status).clone();
+        assert_eq!(st.active, None);
+        assert_eq!(st.default_output.unwrap().id, "tv");
+    }
+
+    #[test]
+    fn a_waiting_dongle_is_shown_but_does_not_count_as_connected() {
+        let mut r = rig();
+        r.core.handle(Event::Headset(DongleKind::PsPulse, HeadsetState::waiting()));
+        let st = lock(&r.status).clone();
+        assert!(!st.headsets[&DongleKind::PsPulse].known);
+        assert_eq!(st.active, None);
     }
 }
