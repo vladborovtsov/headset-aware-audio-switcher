@@ -6,14 +6,12 @@
 //! See `docs/OBSERVATIONS-ps-pulse-dongle.md` for how these values were found.
 
 use crate::headset::HeadsetState;
-use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::input::{self, Decoder, Opener};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 /// Input report that carries the headset's link state and controls.
 pub const REPORT_ID: u8 = 0xB0;
-/// Usage page of the HID collection that holds it (Windows exposes each collection separately).
-pub const USAGE_PAGE: u16 = 0xFF01;
 
 /// Event codes in byte 5 of the report.
 const EV_LINK_STEP: u8 = 0x59;
@@ -143,16 +141,6 @@ impl Tracker {
     }
 }
 
-/// Anything that delivers the dongle's input reports.
-pub trait ReportSource {
-    /// Wait up to `timeout` for one report. `Ok(None)` means nothing arrived in time; an error
-    /// means the dongle is gone.
-    fn read(&mut self, timeout: Duration) -> io::Result<Option<Vec<u8>>>;
-}
-
-/// Opens (or re-opens) the dongle's HID interface.
-pub type Opener = dyn FnMut() -> io::Result<Box<dyn ReportSource>>;
-
 #[derive(Debug, Clone, Copy)]
 pub struct PulseConfig {
     /// How long a lost link may stay lost before it counts as a disconnect.
@@ -165,66 +153,46 @@ impl Default for PulseConfig {
     }
 }
 
-/// How often a closed dongle is looked for again.
-const REOPEN_EVERY: Duration = Duration::from_secs(1);
-/// Longest single wait, so `stop` is noticed promptly.
-const MAX_WAIT: Duration = Duration::from_millis(250);
+/// [`Tracker`] as an [`input::Decoder`], so the generic listen loop can run it.
+pub struct PulseDecoder {
+    tracker: Tracker,
+}
 
-/// Listen until `stop` is set, calling `on_change` whenever the reported state changes. A dongle
-/// that cannot be opened or read is reported as [`HeadsetState::unreadable`] and looked for again.
-/// A freshly opened one is "waiting" until its first report, since its state cannot be read.
-pub fn run(open: &mut Opener, cfg: &PulseConfig, stop: &AtomicBool, on_change: &mut dyn FnMut(&HeadsetState)) {
-    let mut tracker = Tracker::new(cfg.down_grace);
-    let mut source: Option<Box<dyn ReportSource>> = None;
-    let mut last: Option<HeadsetState> = None;
-    let mut report = |state: HeadsetState, on_change: &mut dyn FnMut(&HeadsetState)| {
-        if last.as_ref() != Some(&state) {
-            last = Some(state.clone());
-            on_change(&state);
-        }
-    };
-    while !stop.load(Ordering::Relaxed) {
-        if source.is_none() {
-            match open() {
-                Ok(s) => {
-                    source = Some(s);
-                    tracker.reset();
-                    report(HeadsetState::waiting(), on_change);
-                }
-                Err(_) => {
-                    report(HeadsetState::unreadable(), on_change);
-                    std::thread::sleep(REOPEN_EVERY);
-                    continue;
-                }
-            }
-        }
-        let now = Instant::now();
-        let wait = tracker.next_wait(now, MAX_WAIT);
-        match source.as_mut().expect("opened above").read(wait) {
-            Ok(Some(raw)) => {
-                if let Some(r) = decode(&raw) {
-                    if let Some(state) = tracker.on_report(&r, Instant::now()) {
-                        report(state, on_change);
-                    }
-                }
-            }
-            Ok(None) => {}
-            Err(_) => {
-                source = None;
-                report(HeadsetState::unreadable(), on_change);
-                continue;
-            }
-        }
-        if let Some(state) = tracker.on_tick(Instant::now()) {
-            report(state, on_change);
-        }
+impl PulseDecoder {
+    pub fn new(cfg: &PulseConfig) -> Self {
+        Self { tracker: Tracker::new(cfg.down_grace) }
     }
+}
+
+impl Decoder for PulseDecoder {
+    fn on_report(&mut self, raw: &[u8], now: Instant) -> Option<HeadsetState> {
+        self.tracker.on_report(&decode(raw)?, now)
+    }
+    fn on_tick(&mut self, now: Instant) -> Option<HeadsetState> {
+        self.tracker.on_tick(now)
+    }
+    fn next_wait(&self, now: Instant, at_most: Duration) -> Duration {
+        self.tracker.next_wait(now, at_most)
+    }
+    fn reset(&mut self) {
+        self.tracker.reset();
+    }
+}
+
+/// Listen to the PULSE dongle until `stop` is set (see [`input::run`]).
+pub fn run(open: &mut Opener<'_>, cfg: &PulseConfig, stop: &AtomicBool, on_change: &mut dyn FnMut(&HeadsetState)) {
+    input::run(open, &mut PulseDecoder::new(cfg), stop, on_change);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::ReportSource;
     use std::collections::VecDeque;
+    use std::io;
+    use std::sync::atomic::Ordering;
+
+    const MAX_WAIT: Duration = Duration::from_millis(250);
 
     fn rep(b4: u8, b5: u8) -> Vec<u8> {
         vec![0xB0, 0x02, 0x32, 0x50, b4, b5, 0x11, 0x28]

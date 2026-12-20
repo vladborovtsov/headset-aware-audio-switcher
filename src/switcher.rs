@@ -8,15 +8,35 @@
 //! The rules are idempotent, so Windows' notifications about changes we caused ourselves do
 //! not need special handling.
 
-use crate::dongle::DongleKind;
+use crate::dongle::{DongleId, DongleKind};
 use std::fmt::Display;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
     pub id: String,
     pub name: String,
-    /// The dongle this output belongs to, if it is one of a dongle's outputs.
+    /// The dongle model this output belongs to, if it is one of a dongle's outputs.
     pub dongle: Option<DongleKind>,
+    /// Which physical dongle of that model (see [`DongleId::unit`]); `None` when it could not be
+    /// worked out.
+    pub unit: Option<String>,
+}
+
+/// True when `dev` is an output of the dongle `id`. A dongle or output whose unit is not known
+/// matches every unit of its model.
+pub fn owns(id: &DongleId, dev: &Device) -> bool {
+    dev.dongle == Some(id.kind) && (id.unit.is_empty() || dev.unit.as_deref().map_or(true, |u| u == id.unit))
+}
+
+/// The output of dongle `id` among `devices`: the one whose unit is the same, otherwise (units not
+/// known on one side) the first output of the model.
+pub fn pick_output<'a>(devices: impl IntoIterator<Item = &'a Device>, id: &DongleId) -> Option<&'a Device> {
+    let of_model: Vec<&Device> = devices.into_iter().filter(|d| d.dongle == Some(id.kind)).collect();
+    of_model
+        .iter()
+        .find(|d| !id.unit.is_empty() && d.unit.as_deref() == Some(id.unit.as_str()))
+        .or_else(|| of_model.iter().find(|d| owns(id, d)))
+        .copied()
 }
 
 impl Device {
@@ -33,7 +53,7 @@ pub trait AudioBackend {
     /// All active render devices.
     fn list(&self) -> Vec<Device>;
     /// A dongle's render endpoint, if it is present and active.
-    fn find_dongle(&self, kind: DongleKind) -> Option<Device>;
+    fn find_dongle(&self, id: &DongleId) -> Option<Device>;
     /// Any active render device that belongs to no dongle, used when nothing was saved.
     fn first_non_adapter(&self) -> Option<Device>;
     /// Make `id` the default for all roles.
@@ -51,7 +71,7 @@ pub struct Switcher<B: AudioBackend, S: SavedStore> {
     store: S,
     saved: Option<String>,
     /// Dongles that have a headset connected, in the order they connected (last = newest).
-    connected: Vec<DongleKind>,
+    connected: Vec<DongleId>,
     /// When false the output is left alone (paused); state is still tracked.
     enabled: bool,
     log: Box<dyn Fn(&dyn Display)>,
@@ -118,24 +138,31 @@ impl<B: AudioBackend, S: SavedStore> Switcher<B, S> {
         }
     }
 
-    /// The dongles with a headset connected, oldest first.
-    pub fn connected(&self) -> &[DongleKind] {
-        &self.connected
+    /// The models of the dongles with a headset connected, oldest first (once per dongle).
+    pub fn connected(&self) -> Vec<DongleKind> {
+        self.connected.iter().map(|id| id.kind).collect()
     }
 
-    /// The dongle whose headset connected last, if any is connected.
+    /// The model of the dongle whose headset connected last, if any is connected.
     pub fn newest(&self) -> Option<DongleKind> {
-        self.connected.last().copied()
+        self.connected.last().map(|id| id.kind)
     }
 
-    /// A headset connected to, or disconnected from, `kind`. A headset that connects goes to the
-    /// front of the line; a repeated "connected" for a dongle that already had one changes nothing.
+    /// A headset connected to, or disconnected from, the only dongle of this model (or one whose
+    /// unit is not known). See [`Switcher::on_unit`].
     pub fn on_headset(&mut self, kind: DongleKind, connected: bool) {
-        let was = self.connected.contains(&kind);
+        self.on_unit(DongleId::of(kind), connected);
+    }
+
+    /// A headset connected to, or disconnected from, the dongle `id`. A headset that connects goes
+    /// to the front of the line; a repeated "connected" for a dongle that already had one changes
+    /// nothing.
+    pub fn on_unit(&mut self, id: DongleId, connected: bool) {
+        let was = self.connected.contains(&id);
         if connected && !was {
-            self.connected.push(kind);
+            self.connected.push(id);
         } else if !connected && was {
-            self.connected.retain(|k| *k != kind);
+            self.connected.retain(|k| *k != id);
         }
         // Also runs when nothing changed: the first report of a dongle that has no headset still
         // has to undo Windows picking its output at start-up. The rules are idempotent.
@@ -155,7 +182,7 @@ impl<B: AudioBackend, S: SavedStore> Switcher<B, S> {
                 // The user (or we) moved to a normal device: that is the one to return to.
                 self.remember(&cur);
             }
-            Some(kind) if self.enabled && !self.connected.contains(&kind) => {
+            Some(kind) if self.enabled && !self.connected.iter().any(|id| owns(id, &cur)) => {
                 // Windows auto-selected a freshly plugged-in dongle that has no headset on it.
                 (self.log)(&format!("{} became default without a headset; switching away", kind.label()));
                 self.reconcile();
@@ -168,7 +195,7 @@ impl<B: AudioBackend, S: SavedStore> Switcher<B, S> {
     /// has an output. A dongle that is connected but has no output yet (some only show one while a
     /// headset is on) is skipped; it is picked up when its output appears.
     fn target(&self) -> Option<(DongleKind, Device)> {
-        self.connected.iter().rev().find_map(|k| self.backend.find_dongle(*k).map(|d| (*k, d)))
+        self.connected.iter().rev().find_map(|id| self.backend.find_dongle(id).map(|d| (id.kind, d)))
     }
 
     fn reconcile(&mut self) {
@@ -482,7 +509,7 @@ mod tests {
         sw.on_headset(PULSE, true);
         assert_eq!(m.current().as_deref(), Some("pulse"));
         assert_eq!(sw.newest(), Some(PULSE));
-        assert_eq!(sw.connected(), &[LINK, PULSE]);
+        assert_eq!(sw.connected(), vec![LINK, PULSE]);
     }
 
     #[test]
@@ -515,7 +542,7 @@ mod tests {
         sw.on_headset(LINK, false);
         sw.on_headset(LINK, true);
         assert_eq!(m.current().as_deref(), Some("ps"));
-        assert_eq!(sw.connected(), &[PULSE, LINK]);
+        assert_eq!(sw.connected(), vec![PULSE, LINK]);
     }
 
     #[test]
@@ -525,7 +552,7 @@ mod tests {
         sw.on_headset(PULSE, true);
         sw.on_headset(LINK, true);
         assert_eq!(m.current().as_deref(), Some("pulse"));
-        assert_eq!(sw.connected(), &[LINK, PULSE]);
+        assert_eq!(sw.connected(), vec![LINK, PULSE]);
     }
 
     #[test]
@@ -583,5 +610,87 @@ mod tests {
         assert!(m.calls().is_empty());
         sw.set_enabled(true);
         assert_eq!(m.current().as_deref(), Some("pulse"));
+    }
+
+    // ---- two dongles of the same model: each has its own output ----
+
+    const GUITAR: DongleKind = DongleKind::PdpGuitarPs4;
+
+    fn two_guitars() -> (Mock, Mem, Switcher<Mock, Mem>) {
+        let (m, mem, sw) = setup();
+        m.add_unit("guitar-a", GUITAR, "A");
+        m.add_unit("guitar-b", GUITAR, "B");
+        (m, mem, sw)
+    }
+
+    #[test]
+    fn the_output_of_the_guitar_with_the_headset_is_used() {
+        let (m, _mem, mut sw) = two_guitars();
+        sw.on_unit(DongleId::new(GUITAR, "B"), true);
+        assert_eq!(m.current().as_deref(), Some("guitar-b"));
+        sw.on_unit(DongleId::new(GUITAR, "B"), false);
+        assert_eq!(m.current().as_deref(), Some("tv"));
+        sw.on_unit(DongleId::new(GUITAR, "A"), true);
+        assert_eq!(m.current().as_deref(), Some("guitar-a"));
+    }
+
+    #[test]
+    fn with_two_guitars_the_newest_headset_wins_and_the_other_takes_over_again() {
+        let (m, _mem, mut sw) = two_guitars();
+        sw.on_unit(DongleId::new(GUITAR, "A"), true);
+        sw.on_unit(DongleId::new(GUITAR, "B"), true);
+        assert_eq!(m.current().as_deref(), Some("guitar-b"));
+        assert_eq!(sw.connected(), vec![GUITAR, GUITAR]);
+        sw.on_unit(DongleId::new(GUITAR, "B"), false);
+        assert_eq!(m.current().as_deref(), Some("guitar-a"), "A still has its headset");
+        sw.on_unit(DongleId::new(GUITAR, "A"), false);
+        assert_eq!(m.current().as_deref(), Some("tv"));
+    }
+
+    #[test]
+    fn windows_choosing_the_guitar_without_a_headset_is_undone() {
+        let (m, _mem, mut sw) = two_guitars();
+        sw.on_unit(DongleId::new(GUITAR, "A"), true);
+        m.windows_sets_default("guitar-b"); // the other guitar has no headset
+        sw.on_default_changed();
+        assert_eq!(m.current().as_deref(), Some("guitar-a"));
+    }
+
+    #[test]
+    fn a_unit_without_a_known_key_uses_the_first_output_of_its_model() {
+        let (m, _mem, mut sw) = two_guitars();
+        sw.on_headset(GUITAR, true);
+        assert_eq!(m.current().as_deref(), Some("guitar-a"));
+    }
+
+    #[test]
+    fn an_output_without_a_known_unit_is_used_for_any_unit_of_its_model() {
+        let (m, _mem, mut sw) = setup();
+        m.add_for("guitar", Some(GUITAR));
+        sw.on_unit(DongleId::new(GUITAR, "A"), true);
+        assert_eq!(m.current().as_deref(), Some("guitar"));
+    }
+
+    #[test]
+    fn a_guitar_whose_output_is_missing_does_not_borrow_the_other_ones() {
+        let (m, _mem, mut sw) = setup();
+        m.add_unit("guitar-b", GUITAR, "B");
+        sw.on_unit(DongleId::new(GUITAR, "A"), true); // A has no output (yet)
+        assert_eq!(m.current().as_deref(), Some("tv"));
+        m.add_unit("guitar-a", GUITAR, "A");
+        sw.on_devices_changed();
+        assert_eq!(m.current().as_deref(), Some("guitar-a"));
+    }
+
+    #[test]
+    fn outputs_are_picked_by_unit_then_by_model() {
+        let dev = |id: &str, kind, unit: Option<&str>| Device { id: id.into(), name: id.into(), dongle: Some(kind), unit: unit.map(Into::into) };
+        let devices = [dev("a", GUITAR, Some("A")), dev("b", GUITAR, Some("B")), dev("p", PULSE, None)];
+        let pick = |id: DongleId| pick_output(&devices, &id).map(|d| d.id.clone());
+        assert_eq!(pick(DongleId::new(GUITAR, "B")).as_deref(), Some("b"));
+        assert_eq!(pick(DongleId::new(GUITAR, "C")), None, "known units, none matches");
+        assert_eq!(pick(DongleId::of(GUITAR)).as_deref(), Some("a"), "unit unknown: first of the model");
+        assert_eq!(pick(DongleId::new(PULSE, "X")).as_deref(), Some("p"), "output of unknown unit");
+        assert_eq!(pick(DongleId::of(LINK)), None);
     }
 }

@@ -37,10 +37,11 @@ impl App {
         let notify: Notify = Arc::new(move || notify_ctx.request_repaint());
         let sink: Sink = Arc::new(|_| {}); // the window shows the log from the engine's status
         let cfg = EngineConfig {
-            names: DongleNames { ps_link: args.adapter_name.clone(), ps_pulse: args.pulse_name.clone() },
+            names: DongleNames { ps_link: args.adapter_name.clone(), ps_pulse: args.pulse_name.clone(), pdp_ps4: args.pdp_ps4_name.clone(), pdp_ps5: args.pdp_ps5_name.clone() },
             detect: DetectConfig {
                 poll: PollConfig { interval: Duration::from_millis(250), debounce: 2 },
                 pulse: PulseConfig::default(),
+                pdp_debounce: headset_aware_audio_switcher::pdp::DEFAULT_DEBOUNCE,
             },
         };
         let engine = engine::start(cfg, sink, notify)?;

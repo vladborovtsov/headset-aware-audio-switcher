@@ -4,7 +4,7 @@ Guide for AI coding agents (and humans) working in this repository.
 
 ## What this is
 
-`headset-aware-audio-switcher` makes a USB headset dongle (PlayStation Link adapter `054c:0ecc`, older PULSE dongle `054c:0d5e`)
+`headset-aware-audio-switcher` makes a USB headset dongle (PlayStation Link adapter `054c:0ecc`, older PULSE dongle `054c:0d5e`, PDP RiffMaster guitar dongles `0e6f:024a` PS4 / `0e6f:0249` PS5)
 the default Windows output **only while a headset is actually connected to it**, and restores the
 previous output (e.g. the TV) when no headset is. Dongles can be plugged in together; **the headset
 that connected last wins** (`Switcher`). Dongles differ: some always expose an audio output, some only
@@ -16,8 +16,8 @@ while a headset is on, some are polled, some push events. Two programs share one
 Windows is the target; the logic is plain Rust and is developed and tested on Linux.
 Planned, not built: more dongles (PDP, DualSense over USB), microphone switching, headset buttons/mute
 (the PULSE dongle's report already carries mic mute, volume and Game/Chat; unused so far).
-Device research is in `docs/OBSERVATIONS.md` (PS Link adapter) and `docs/OBSERVATIONS-ps-pulse-dongle.md`
-(older PULSE dongle, 054c:0d5e); read them before touching detection. To research another
+Device research is in `docs/OBSERVATIONS.md` (PS Link adapter), `docs/OBSERVATIONS-ps-pulse-dongle.md` (older
+PULSE dongle) and `docs/OBSERVATIONS-pdp-riffmaster-guitar.md` (PDP guitar); read them before touching detection. To research another
 dongle, follow `docs/RESEARCH-GUIDE.md` (read-only methods only).
 
 ## Layout
@@ -30,7 +30,11 @@ src/switcher.rs       switching policy behind AudioBackend / SavedStore traits
 src/dongle.rs         DongleKind (one variant per supported dongle), output-name matching
 src/headset.rs        PS Link: decode HID feature reports -> HeadsetState
 src/poller.rs         PS Link: polling loop + debouncer
-src/pulse.rs          PULSE dongle: decode input reports 0xB0, Tracker (link up/down + grace), listen loop
+src/pulse.rs          PULSE dongle: decode input reports 0xB0, Tracker (link up/down + grace)
+src/pdp.rs            PDP guitar dongle: byte 30 of gamepad report 0x01 = headset plugged in, debounced
+src/input.rs          generic listen loop (open, read, Decoder, reopen) for dongles that push reports; run_units = one
+                      listener per physical unit of a model
+src/usb_win.rs        Windows: composite USB device behind an interface/instance id (ties an output to its dongle)
 src/detect.rs         one detector thread per dongle kind -> Event::Headset(kind, state)
 src/update.rs         release parsing, SHA-256 + Ed25519 verification, all-or-nothing exe swap
 src/store.rs          config dir + saved output
@@ -69,9 +73,15 @@ commit `Cargo.lock` changes.
   `0x5b` link lost (acted on only after a 2 s grace, flapping links are common), `0x11..=0x15` control used
   (implies linked). Before the first report its state is unknown and counts as "no headset". Evidence and
   limits in `docs/OBSERVATIONS-ps-pulse-dongle.md`. Not verified on Windows.
+- **PDP guitar detection (PS4 and PS5 models, separate kinds) is listening to a continuous stream**: report `0x01` (~34/s), `byte 30 & 0x60` = headset
+  plugged into the guitar's jack, 4 identical reports to accept a change. The dongle exists on USB only while the
+  guitar is on; absent = "no headset". Never send output/feature reports to it. Verified on Windows for the PS4 model (two at once); PS5 model only on Linux.
+- **A dongle is a `DongleId` = model + unit** (`dongle.rs`): detectors report per unit (`Detected::Unit`), the switcher
+  keeps a connect-ordered list of ids and `pick_output` finds each id's output; an empty unit matches any output of the
+  model (one dongle per model, or the device-tree lookup failed). Verified on Windows with two same-model guitars.
 - **One watcher at a time** (named mutex); the CLI `run` and the GUI both take it.
 - **Adding a dongle**: new `DongleKind` variant (ids, default output-name text), a detector module, a branch in
-  `detect::spawn`, an `open_*` per platform in `lib.rs`, tests with captured bytes, a research doc. The switcher,
+  `detect::spawn` (push dongles: a `Decoder` for `input::run`), `input_collection()` for the Windows HID path, tests with captured bytes, a research doc. The switcher,
   engine and GUI need no change beyond the variant.
 - **Updater trust model**: HTTPS to GitHub only, asset URLs must start with `ASSET_URL_PREFIX`, the zip must
   match its `.sha256` **and** carry a valid Ed25519 `.sig` for `PUBLIC_KEY_HEX`. Never weaken this or add an

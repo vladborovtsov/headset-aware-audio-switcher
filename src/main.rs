@@ -8,7 +8,8 @@ use headset_aware_audio_switcher::engine::elapsed_secs;
 use headset_aware_audio_switcher::headset::read_state;
 use headset_aware_audio_switcher::poller::PollConfig;
 use headset_aware_audio_switcher::pulse::PulseConfig;
-use headset_aware_audio_switcher::{open_hid, open_pulse, update};
+use headset_aware_audio_switcher::pdp;
+use headset_aware_audio_switcher::{open_hid, open_input_unit, update};
 use std::fmt::Display;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
@@ -27,12 +28,14 @@ USAGE:
 
 COMMANDS:
     run        Watch the headsets and switch the default output (Windows). This is the default.
-               Supported: PlayStation Link adapter, older PULSE wireless dongle. If several
-               are plugged in, the headset that connected last gets the output.
+               Supported: PlayStation Link adapter, older PULSE wireless dongle, PDP RiffMaster
+               guitar dongles (PS4 and PS5 models). If several are plugged in, the headset that connected last gets
+               the output.
     monitor    Only print headset state changes; never touches audio settings.
     status     Print each dongle's state once. Exit code 0 = a headset is connected, 1 = dongles
                found but none connected (or the PULSE dongle, whose state cannot be read, only
-               reports changes: use 'monitor'), 2 = no dongle found.
+               reports changes: use 'monitor'), 2 = no dongle found. The PDP guitar dongle only
+               exists while the guitar is on.
     devices    List active output devices and mark the default and each dongle's output (Windows).
     update     Check GitHub for a newer release and, after asking, install it (Windows).
                Releases are verified (SHA-256 + Ed25519 signature) before anything is replaced.
@@ -44,10 +47,14 @@ OPTIONS:
     --adapter-name <text>   Output device whose name contains this text (case-insensitive)
                             belongs to the PlayStation Link adapter.  [default: playstation link]
     --pulse-name <text>     Same for the older PULSE wireless dongle.  [default: wireless stereo headset]
+    --pdp-ps4-name <text>   Same for the PDP RiffMaster guitar for PS4.  [default: guitar for ps4]
+    --pdp-ps5-name <text>   Same for the PDP RiffMaster guitar for PS5.  [default: guitar for ps5]
     --interval-ms <n>       Poll interval of the PlayStation Link adapter.  [default: 250]
     --debounce <n>          Identical samples in a row needed to accept a change.  [default: 2]
     --pulse-grace-ms <n>    The PULSE dongle must report a lost link for this long before it
                             counts as a disconnect (short drops are ignored).  [default: 2000]
+    --pdp-debounce <n>      Identical guitar reports (about 30 ms each) in a row needed to accept
+                            a headset being plugged in or out.  [default: 4]
     --no-update-check       Do not look for new releases in the background while running.
                             By default 'run' asks GitHub about once a day and prints a notice;
                             it never installs anything by itself.
@@ -61,6 +68,7 @@ struct Options {
     interval: Duration,
     debounce: u32,
     pulse_grace: Duration,
+    pdp_debounce: u32,
     no_update_check: bool,
     check_only: bool,
     yes: bool,
@@ -73,6 +81,7 @@ fn parse_args() -> Result<Options, String> {
         interval: Duration::from_millis(250),
         debounce: 2,
         pulse_grace: PulseConfig::default().down_grace,
+        pdp_debounce: pdp::DEFAULT_DEBOUNCE,
         no_update_check: false,
         check_only: false,
         yes: false,
@@ -83,6 +92,11 @@ fn parse_args() -> Result<Options, String> {
         match arg.as_str() {
             "--adapter-name" => opts.names.ps_link = value("--adapter-name")?,
             "--pulse-name" => opts.names.ps_pulse = value("--pulse-name")?,
+            "--pdp-ps4-name" => opts.names.pdp_ps4 = value("--pdp-ps4-name")?,
+            "--pdp-ps5-name" => opts.names.pdp_ps5 = value("--pdp-ps5-name")?,
+            "--pdp-debounce" => {
+                opts.pdp_debounce = value("--pdp-debounce")?.parse().map_err(|_| "--pdp-debounce must be a number")?;
+            }
             "--pulse-grace-ms" => {
                 let ms: u64 = value("--pulse-grace-ms")?.parse().map_err(|_| "--pulse-grace-ms must be a number")?;
                 opts.pulse_grace = Duration::from_millis(ms);
@@ -153,15 +167,39 @@ fn status() -> ExitCode {
         }
         Err(e) => println!("{}: not readable: {e}", DongleKind::PsLink.label()),
     }
-    match open_pulse() {
-        Ok(_) => {
-            found = true;
-            println!(
-                "{}: plugged in. Its state cannot be read, it only reports changes; use 'monitor' to watch it.",
-                DongleKind::PsPulse.label()
-            );
+    let pulse_units = headset_aware_audio_switcher::input_units(DongleKind::PsPulse);
+    if pulse_units.is_empty() {
+        println!("{}: not readable: not found", DongleKind::PsPulse.label());
+    }
+    for (i, unit) in pulse_units.iter().enumerate() {
+        let label = unit_label(DongleKind::PsPulse, i, pulse_units.len(), unit);
+        match open_input_unit(DongleKind::PsPulse, unit) {
+            Ok(_) => {
+                found = true;
+                println!("{label}: plugged in. Its state cannot be read, it only reports changes; use 'monitor' to watch it.");
+            }
+            Err(e) => println!("{label}: not readable: {e}"),
         }
-        Err(e) => println!("{}: not readable: {e}", DongleKind::PsPulse.label()),
+    }
+    for kind in [DongleKind::PdpGuitarPs4, DongleKind::PdpGuitarPs5] {
+        let units = headset_aware_audio_switcher::input_units(kind);
+        if units.is_empty() {
+            println!("{}: not readable: not found (it only exists while the guitar is on)", kind.label());
+        }
+        for (i, unit) in units.iter().enumerate() {
+            let label = unit_label(kind, i, units.len(), unit);
+            match pdp_headset_plugged(kind, unit) {
+                Ok(plugged) => {
+                    found = true;
+                    connected |= plugged;
+                    println!(
+                        "{label}: {}",
+                        if plugged { "CONNECTED (headset plugged into the guitar)" } else { "disconnected (no headset in the guitar)" }
+                    );
+                }
+                Err(e) => println!("{label}: not readable: {e}"),
+            }
+        }
     }
     ExitCode::from(if connected {
         0
@@ -172,10 +210,36 @@ fn status() -> ExitCode {
     })
 }
 
+/// Name of one of several dongles of the same model ("PDP RiffMaster guitar (PS4) #2").
+fn unit_label(kind: DongleKind, index: usize, count: usize, unit: &str) -> String {
+    let key = headset_aware_audio_switcher::unit_key(kind, unit).map(|k| headset_aware_audio_switcher::dongle::unit_tag(&k));
+    let tag = key.map_or(String::new(), |k| format!(" [unit {k}]"));
+    if count > 1 {
+        format!("{} #{}{tag}", kind.label(), index + 1)
+    } else {
+        format!("{}{tag}", kind.label())
+    }
+}
+
+/// Read a guitar dongle's report stream until one gamepad report has arrived.
+fn pdp_headset_plugged(kind: DongleKind, unit: &str) -> std::io::Result<bool> {
+    let mut src = open_input_unit(kind, unit)?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        if let Some(raw) = src.read(Duration::from_millis(250))? {
+            if let Some(plugged) = pdp::plugged(&raw) {
+                return Ok(plugged);
+            }
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "no report arrived"))
+}
+
 fn detect_config(opts: &Options) -> DetectConfig {
     DetectConfig {
         poll: PollConfig { interval: opts.interval, debounce: opts.debounce },
         pulse: PulseConfig { down_grace: opts.pulse_grace },
+        pdp_debounce: opts.pdp_debounce,
     }
 }
 
@@ -183,7 +247,11 @@ fn monitor(opts: &Options) {
     let stop = Arc::new(AtomicBool::new(false));
     log(&format_args!("headset-aware-audio-switcher {}", update::VERSION));
     log(&"watching the dongles (Ctrl-C to stop)");
-    let handles = detect::spawn(detect_config(opts), stop, Arc::new(|kind, s| log(&format_args!("{}: {s}", kind.label()))));
+    let handles = detect::spawn(detect_config(opts), stop, Arc::new(|d| {
+        if let detect::Detected::Headset(kind, s) = d {
+            log(&format_args!("{}: {s}", kind.label()));
+        }
+    }));
     for h in handles {
         let _ = h.join();
     }
@@ -209,7 +277,10 @@ fn devices(opts: &Options) -> ExitCode {
         if let Some(kind) = d.dongle {
             tags.push(kind.label());
         }
-        let usb = audio.usb_ids_of(&d.id).map_or("no USB ids".to_string(), |(v, p)| format!("USB {v:04x}:{p:04x}"));
+        let mut usb = audio.usb_ids_of(&d.id).map_or("no USB ids".to_string(), |(v, p)| format!("USB {v:04x}:{p:04x}"));
+        if let Some(unit) = &d.unit {
+            usb.push_str(&format!(", unit {}", headset_aware_audio_switcher::dongle::unit_tag(unit)));
+        }
         println!("{}  {}\n    {} ({usb})", if tags.is_empty() { "-".to_string() } else { tags.join(", ") }, d.name, d.id);
     }
     ExitCode::SUCCESS

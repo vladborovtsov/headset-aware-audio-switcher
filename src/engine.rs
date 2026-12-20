@@ -5,7 +5,7 @@
 //! wires it to the real audio system and the HID poller on background threads; both the CLI
 //! `run` command and the GUI use it.
 
-use crate::dongle::DongleKind;
+use crate::dongle::{DongleId, DongleKind};
 use crate::event::{Command, Event};
 use crate::headset::HeadsetState;
 use crate::switcher::{AudioBackend, Device, SavedStore, Switcher};
@@ -86,7 +86,7 @@ pub struct Core<B: AudioBackend, S: SavedStore> {
     status: Shared,
     notify: Notify,
     logger: Logger,
-    last_connected: BTreeMap<DongleKind, bool>,
+    last_connected: BTreeMap<DongleId, bool>,
 }
 
 impl<B: AudioBackend, S: SavedStore> Core<B, S> {
@@ -115,9 +115,16 @@ impl<B: AudioBackend, S: SavedStore> Core<B, S> {
                 self.logger.line(&format_args!("{}: {s}", kind.label()));
                 let connected = s.connected;
                 lock(&self.status).headsets.insert(kind, s);
+                if !connected {
+                    // A first report of "no headset" must still undo Windows picking the output of a
+                    // freshly plugged-in dongle at start-up (the rules are idempotent).
+                    self.sw.on_devices_changed();
+                }
+            }
+            Event::Unit(id, connected) => {
                 // Only the connected/not-connected edge matters, not name or detail changes.
-                if self.last_connected.insert(kind, connected) != Some(connected) {
-                    self.sw.on_headset(kind, connected);
+                if self.last_connected.insert(id.clone(), connected) != Some(connected) {
+                    self.sw.on_unit(id, connected);
                     if let Some(active) = self.sw.newest() {
                         self.logger.line(&format_args!("headset in use: {}", active.label()));
                     }
@@ -242,8 +249,11 @@ mod win {
             detect::spawn(
                 cfg.detect,
                 thread_stop,
-                Arc::new(move |kind, s| {
-                    let _ = detect_tx.send(Event::Headset(kind, s.clone()));
+                Arc::new(move |detected| {
+                    let _ = detect_tx.send(match detected {
+                        detect::Detected::Headset(kind, s) => Event::Headset(kind, s.clone()),
+                        detect::Detected::Unit(id, connected) => Event::Unit(id, connected),
+                    });
                 }),
             );
             let _ = ready_tx.send(Ok(()));
@@ -307,12 +317,14 @@ mod tests {
         s
     }
 
-    fn headset(connected: bool) -> Event {
-        Event::Headset(DongleKind::PsLink, state(connected))
+    /// A dongle reports, the way the detectors do: its model's state and the dongle's own.
+    fn feed(core: &mut Core<Mock, Mem>, kind: DongleKind, connected: bool) -> bool {
+        feed_unit(core, DongleId::of(kind), connected)
     }
 
-    fn pulse(connected: bool) -> Event {
-        Event::Headset(DongleKind::PsPulse, state(connected))
+    fn feed_unit(core: &mut Core<Mock, Mem>, id: DongleId, connected: bool) -> bool {
+        core.handle(Event::Headset(id.kind, state(connected)));
+        core.handle(Event::Unit(id, connected))
     }
 
     #[test]
@@ -327,13 +339,13 @@ mod tests {
         r.core.handle(Event::DevicesChanged);
         assert!(lock(&r.status).adapter_present);
 
-        r.core.handle(headset(true));
+        feed(&mut r.core, DongleKind::PsLink, true);
         let st = lock(&r.status).clone();
         assert!(st.headsets[&DongleKind::PsLink].connected);
         assert_eq!(st.active, Some(DongleKind::PsLink));
         assert_eq!(st.default_output.unwrap().id, "ps");
 
-        r.core.handle(headset(false));
+        feed(&mut r.core, DongleKind::PsLink, false);
         assert_eq!(lock(&r.status).default_output.as_ref().unwrap().id, "tv");
         assert_eq!(r.m.current().as_deref(), Some("tv"));
     }
@@ -341,7 +353,7 @@ mod tests {
     #[test]
     fn commands_reach_the_switcher() {
         let mut r = rig();
-        r.core.handle(headset(false));
+        feed(&mut r.core, DongleKind::PsLink, false);
         r.core.handle(Event::Command(Command::SetReturnDevice("monitor".into())));
         assert_eq!(r.m.current().as_deref(), Some("monitor"));
         assert_eq!(lock(&r.status).saved.as_deref(), Some("monitor"));
@@ -361,7 +373,7 @@ mod tests {
     #[test]
     fn quit_stops_the_loop_and_marks_the_engine_stopped() {
         let mut r = rig();
-        assert!(r.core.handle(headset(false)));
+        assert!(feed(&mut r.core, DongleKind::PsLink, false));
         assert!(!r.core.handle(Event::Command(Command::Quit)));
         assert!(!lock(&r.status).running);
     }
@@ -384,9 +396,9 @@ mod tests {
     fn repeated_headset_samples_log_but_do_not_switch_twice() {
         let mut r = rig();
         r.m.add("ps", true);
-        r.core.handle(headset(true));
+        feed(&mut r.core, DongleKind::PsLink, true);
         let calls = r.m.calls().len();
-        r.core.handle(headset(true));
+        feed(&mut r.core, DongleKind::PsLink, true);
         assert_eq!(r.m.calls().len(), calls);
     }
 
@@ -397,19 +409,19 @@ mod tests {
         r.m.add_for("pulse", Some(DongleKind::PsPulse));
         r.core.handle(Event::DevicesChanged);
 
-        r.core.handle(headset(true));
-        r.core.handle(pulse(true));
+        feed(&mut r.core, DongleKind::PsLink, true);
+        feed(&mut r.core, DongleKind::PsPulse, true);
         let st = lock(&r.status).clone();
         assert_eq!(st.active, Some(DongleKind::PsPulse));
         assert_eq!(st.default_output.unwrap().id, "pulse");
         assert!(st.headsets[&DongleKind::PsLink].connected && st.headsets[&DongleKind::PsPulse].connected);
 
-        r.core.handle(pulse(false));
+        feed(&mut r.core, DongleKind::PsPulse, false);
         let st = lock(&r.status).clone();
         assert_eq!(st.active, Some(DongleKind::PsLink));
         assert_eq!(st.default_output.unwrap().id, "ps");
 
-        r.core.handle(headset(false));
+        feed(&mut r.core, DongleKind::PsLink, false);
         let st = lock(&r.status).clone();
         assert_eq!(st.active, None);
         assert_eq!(st.default_output.unwrap().id, "tv");
@@ -422,5 +434,26 @@ mod tests {
         let st = lock(&r.status).clone();
         assert!(!st.headsets[&DongleKind::PsPulse].known);
         assert_eq!(st.active, None);
+    }
+
+    #[test]
+    fn two_guitars_of_one_model_are_followed_separately() {
+        let mut r = rig();
+        let g = DongleKind::PdpGuitarPs4;
+        r.m.add_unit("guitar-a", g, "A");
+        r.m.add_unit("guitar-b", g, "B");
+        r.core.handle(Event::DevicesChanged);
+
+        feed_unit(&mut r.core, DongleId::new(g, "A"), true);
+        assert_eq!(r.m.current().as_deref(), Some("guitar-a"));
+        feed_unit(&mut r.core, DongleId::new(g, "B"), true);
+        assert_eq!(r.m.current().as_deref(), Some("guitar-b"));
+        // The model's own state stays "connected" while either has a headset; the switching does not.
+        feed_unit(&mut r.core, DongleId::new(g, "B"), false);
+        assert_eq!(r.m.current().as_deref(), Some("guitar-a"));
+        assert_eq!(lock(&r.status).active, Some(g));
+        feed_unit(&mut r.core, DongleId::new(g, "A"), false);
+        assert_eq!(r.m.current().as_deref(), Some("tv"));
+        assert_eq!(lock(&r.status).active, None);
     }
 }

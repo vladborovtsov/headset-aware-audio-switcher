@@ -1,7 +1,7 @@
 //! Test doubles shared by the unit tests: a fake audio system and an in-memory saved output.
 
-use crate::dongle::DongleKind;
-use crate::switcher::{AudioBackend, Device, SavedStore};
+use crate::dongle::{DongleId, DongleKind};
+use crate::switcher::{pick_output, AudioBackend, Device, SavedStore};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -21,7 +21,11 @@ impl Mock {
         self.add_for(id, adapter.then_some(DongleKind::PsLink));
     }
     pub fn add_for(&self, id: &str, dongle: Option<DongleKind>) {
-        self.0.borrow_mut().devices.push(Device { id: id.into(), name: id.into(), dongle });
+        self.0.borrow_mut().devices.push(Device { id: id.into(), name: id.into(), dongle, unit: None });
+    }
+    /// Add an output of one particular dongle of a model.
+    pub fn add_unit(&self, id: &str, dongle: DongleKind, unit: &str) {
+        self.0.borrow_mut().devices.push(Device { id: id.into(), name: id.into(), dongle: Some(dongle), unit: Some(unit.into()) });
     }
     pub fn remove(&self, id: &str) {
         self.0.borrow_mut().devices.retain(|d| d.id != id);
@@ -46,8 +50,8 @@ impl AudioBackend for Mock {
     fn list(&self) -> Vec<Device> {
         self.0.borrow().devices.clone()
     }
-    fn find_dongle(&self, kind: DongleKind) -> Option<Device> {
-        self.0.borrow().devices.iter().find(|d| d.dongle == Some(kind)).cloned()
+    fn find_dongle(&self, id: &DongleId) -> Option<Device> {
+        pick_output(self.0.borrow().devices.iter(), id).cloned()
     }
     fn first_non_adapter(&self) -> Option<Device> {
         self.0.borrow().devices.iter().find(|d| d.dongle.is_none()).cloned()

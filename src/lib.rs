@@ -10,6 +10,8 @@ pub mod dongle;
 pub mod engine;
 pub mod event;
 pub mod headset;
+pub mod input;
+pub mod pdp;
 pub mod poller;
 pub mod pulse;
 pub mod store;
@@ -29,10 +31,12 @@ pub mod http_win;
 #[cfg(windows)]
 pub mod single_instance;
 #[cfg(windows)]
+pub mod usb_win;
+#[cfg(windows)]
 pub mod update_task;
 
 use headset::FeatureSource;
-use pulse::ReportSource;
+use input::ReportSource;
 use std::io;
 
 /// Open the PlayStation Link adapter's HID interface (feature reports) for the current platform.
@@ -47,14 +51,55 @@ pub fn open_hid() -> io::Result<Box<dyn FeatureSource>> {
     hid_linux::open()
 }
 
-/// Open the PULSE dongle's HID interface (input reports) for the current platform.
+/// Open the HID interface of the first dongle of a model that pushes input reports (PULSE, PDP).
 #[cfg(windows)]
-pub fn open_pulse() -> io::Result<Box<dyn ReportSource>> {
-    hid_win::open_pulse()
+pub fn open_input(kind: dongle::DongleKind) -> io::Result<Box<dyn ReportSource>> {
+    hid_win::open_input(kind)
 }
 
-/// Open the PULSE dongle's HID interface (input reports) for the current platform.
+/// Open the HID interface of the first dongle of a model that pushes input reports (PULSE, PDP).
 #[cfg(unix)]
-pub fn open_pulse() -> io::Result<Box<dyn ReportSource>> {
-    hid_linux::open_pulse()
+pub fn open_input(kind: dongle::DongleKind) -> io::Result<Box<dyn ReportSource>> {
+    hid_linux::open_input(kind)
+}
+
+/// Every dongle of a model that is plugged in now (one name per physical unit, so several dongles
+/// of the same model can be listened to separately).
+#[cfg(windows)]
+pub fn input_units(kind: dongle::DongleKind) -> Vec<String> {
+    hid_win::input_units(kind)
+}
+
+/// Every dongle of a model that is plugged in now (one name per physical unit, so several dongles
+/// of the same model can be listened to separately).
+#[cfg(unix)]
+pub fn input_units(kind: dongle::DongleKind) -> Vec<String> {
+    hid_linux::input_units(kind)
+}
+
+/// The key that ties a dongle named by [`input_units`] to its audio output (see
+/// [`dongle::DongleId`]): on Windows the composite USB device of its HID interface, when that can be
+/// worked out.
+#[cfg(windows)]
+pub fn unit_key(_kind: dongle::DongleKind, unit: &str) -> Option<String> {
+    hid_win::unit_key(unit)
+}
+
+/// The key that ties a dongle named by [`input_units`] to its audio output: on Linux the name
+/// (the USB device) already is one.
+#[cfg(unix)]
+pub fn unit_key(_kind: dongle::DongleKind, unit: &str) -> Option<String> {
+    Some(unit.to_string())
+}
+
+/// Open one dongle named by [`input_units`].
+#[cfg(windows)]
+pub fn open_input_unit(kind: dongle::DongleKind, unit: &str) -> io::Result<Box<dyn ReportSource>> {
+    hid_win::open_input_unit(kind, unit)
+}
+
+/// Open one dongle named by [`input_units`].
+#[cfg(unix)]
+pub fn open_input_unit(kind: dongle::DongleKind, unit: &str) -> io::Result<Box<dyn ReportSource>> {
+    hid_linux::open_input_unit(kind, unit)
 }

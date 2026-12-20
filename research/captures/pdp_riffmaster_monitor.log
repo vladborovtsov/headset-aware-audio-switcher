@@ -1,0 +1,11 @@
+[     0.0s] headset-aware-audio-switcher 0.2.0
+[     0.0s] watching the dongles (Ctrl-C to stop)
+[     0.0s] PULSE wireless dongle: dongle not readable
+[     0.0s] PDP RiffMaster guitar: dongle not readable
+[     0.3s] PlayStation Link adapter: dongle not readable
+[    14.1s] PDP RiffMaster guitar: waiting for the first report
+[    14.2s] PDP RiffMaster guitar: disconnected (0x01 b30=00)
+[    27.8s] PDP RiffMaster guitar: CONNECTED (0x01 b30=60)
+[    34.4s] PDP RiffMaster guitar: disconnected (0x01 b30=00)
+[    48.4s] PDP RiffMaster guitar: CONNECTED (0x01 b30=60)
+[    54.7s] PDP RiffMaster guitar: disconnected (0x01 b30=00)

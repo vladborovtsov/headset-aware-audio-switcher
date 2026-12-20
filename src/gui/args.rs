@@ -10,6 +10,9 @@ pub struct Args {
     pub adapter_name: String,
     /// Output device whose name contains this text belongs to the PULSE dongle.
     pub pulse_name: String,
+    /// Output device whose name contains this text belongs to the PDP guitar for PS4 / PS5.
+    pub pdp_ps4_name: String,
+    pub pdp_ps5_name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +34,8 @@ OPTIONS:
     --adapter-name <text>   Output device whose name contains this text (case-insensitive)
                             belongs to the PlayStation Link adapter.  [default: playstation link]
     --pulse-name <text>     Same for the older PULSE wireless dongle.  [default: wireless stereo headset]
+    --pdp-ps4-name <text>   Same for the PDP RiffMaster guitar for PS4.  [default: guitar for ps4]
+    --pdp-ps5-name <text>   Same for the PDP RiffMaster guitar for PS5.  [default: guitar for ps5]
     -V, --version           Print the version.
     -h, --help              Show this text.
 
@@ -39,7 +44,7 @@ The command-line tool (headset-aware-audio-switcher) does the same job without a
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Parsed {
     let d = DongleNames::default();
-    let mut out = Args { minimized: false, adapter_name: d.ps_link, pulse_name: d.ps_pulse };
+    let mut out = Args { minimized: false, adapter_name: d.ps_link, pulse_name: d.ps_pulse, pdp_ps4_name: d.pdp_ps4, pdp_ps5_name: d.pdp_ps5 };
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -51,6 +56,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Parsed {
             "--pulse-name" => match it.next() {
                 Some(v) => out.pulse_name = v,
                 None => return Parsed::Error("--pulse-name needs a value".into()),
+            },
+            "--pdp-ps4-name" => match it.next() {
+                Some(v) => out.pdp_ps4_name = v,
+                None => return Parsed::Error("--pdp-ps4-name needs a value".into()),
+            },
+            "--pdp-ps5-name" => match it.next() {
+                Some(v) => out.pdp_ps5_name = v,
+                None => return Parsed::Error("--pdp-ps5-name needs a value".into()),
             },
             "-V" | "--version" => return Parsed::Version,
             "-h" | "--help" => return Parsed::Help,
@@ -70,10 +83,10 @@ mod tests {
 
     #[test]
     fn defaults_and_options() {
-        assert_eq!(p(&[]), Parsed::Run(Args { minimized: false, adapter_name: "playstation link".into(), pulse_name: "wireless stereo headset".into() }));
+        assert_eq!(p(&[]), Parsed::Run(Args { minimized: false, adapter_name: "playstation link".into(), pulse_name: "wireless stereo headset".into(), pdp_ps4_name: "guitar for ps4".into(), pdp_ps5_name: "guitar for ps5".into() }));
         assert_eq!(
-            p(&["--minimized", "--adapter-name", "pdp", "--pulse-name", "pulse"]),
-            Parsed::Run(Args { minimized: true, adapter_name: "pdp".into(), pulse_name: "pulse".into() })
+            p(&["--minimized", "--adapter-name", "link", "--pulse-name", "pulse", "--pdp-ps4-name", "g4", "--pdp-ps5-name", "g5"]),
+            Parsed::Run(Args { minimized: true, adapter_name: "link".into(), pulse_name: "pulse".into(), pdp_ps4_name: "g4".into(), pdp_ps5_name: "g5".into() })
         );
     }
 
@@ -84,6 +97,8 @@ mod tests {
         assert_eq!(p(&["-h"]), Parsed::Help);
         assert!(matches!(p(&["--adapter-name"]), Parsed::Error(_)));
         assert!(matches!(p(&["--pulse-name"]), Parsed::Error(_)));
+        assert!(matches!(p(&["--pdp-ps4-name"]), Parsed::Error(_)));
+        assert!(matches!(p(&["--pdp-ps5-name"]), Parsed::Error(_)));
         assert!(matches!(p(&["--bogus"]), Parsed::Error(e) if e.contains("--bogus")));
     }
 }

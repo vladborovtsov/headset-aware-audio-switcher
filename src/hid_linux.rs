@@ -5,7 +5,7 @@
 
 use crate::dongle::DongleKind;
 use crate::headset::FeatureSource;
-use crate::pulse::ReportSource;
+use crate::input::ReportSource;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
@@ -15,18 +15,42 @@ pub struct HidrawSource {
     file: File,
 }
 
-/// The `/dev/hidrawN` node of a dongle, found through sysfs.
-fn find_node(kind: DongleKind) -> io::Result<String> {
+/// Every hidraw node of a dongle model as `(unit, node)`, found through sysfs. The unit names the
+/// physical USB device (its place in `/sys/bus/usb/devices`, e.g. `1-3.2`), so two dongles of the
+/// same model can be told apart; it stays the same while the dongle stays in the same port.
+fn nodes(kind: DongleKind) -> Vec<(String, String)> {
     let (vid, pid) = kind.vid_pid();
     let want = format!("HID_ID=0003:{vid:08X}:{pid:08X}");
-    for entry in fs::read_dir("/sys/class/hidraw")? {
-        let entry = entry?;
+    let Ok(dir) = fs::read_dir("/sys/class/hidraw") else { return Vec::new() };
+    let mut found = Vec::new();
+    for entry in dir.flatten() {
         let uevent = fs::read_to_string(entry.path().join("device/uevent")).unwrap_or_default();
-        if uevent.lines().any(|l| l.eq_ignore_ascii_case(&want)) {
-            return Ok(format!("/dev/{}", entry.file_name().to_string_lossy()));
+        if !uevent.lines().any(|l| l.eq_ignore_ascii_case(&want)) {
+            continue;
         }
+        // .../<usb device>/<usb device>:<config>.<interface>/<hid device>
+        let unit = fs::canonicalize(entry.path().join("device"))
+            .ok()
+            .and_then(|p| p.parent()?.parent()?.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned());
+        found.push((unit, format!("/dev/{}", entry.file_name().to_string_lossy())));
     }
-    Err(io::Error::new(io::ErrorKind::NotFound, format!("{} not found", kind.label())))
+    found.sort();
+    found
+}
+
+fn not_found(kind: DongleKind) -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, format!("{} not found", kind.label()))
+}
+
+/// The `/dev/hidrawN` node of the first dongle of a model.
+fn find_node(kind: DongleKind) -> io::Result<String> {
+    nodes(kind).into_iter().next().map(|(_, node)| node).ok_or_else(|| not_found(kind))
+}
+
+/// The dongles of a model that are plugged in right now, one entry per physical unit.
+pub fn input_units(kind: DongleKind) -> Vec<String> {
+    nodes(kind).into_iter().map(|(unit, _)| unit).collect()
 }
 
 /// Find the PlayStation Link adapter's hidraw node and open it.
@@ -35,10 +59,17 @@ pub fn open() -> io::Result<Box<dyn FeatureSource>> {
     Ok(Box::new(HidrawSource { file }))
 }
 
-/// Find the PULSE dongle's hidraw node and open it for reading input reports. Nothing is ever
-/// written to it.
-pub fn open_pulse() -> io::Result<Box<dyn ReportSource>> {
-    let file = OpenOptions::new().read(true).open(find_node(DongleKind::PsPulse)?)?;
+/// Find a dongle's hidraw node and open it for reading input reports. Nothing is ever written
+/// to it.
+pub fn open_input(kind: DongleKind) -> io::Result<Box<dyn ReportSource>> {
+    let file = OpenOptions::new().read(true).open(find_node(kind)?)?;
+    Ok(Box::new(HidrawReader { file }))
+}
+
+/// Same, for one named unit from [`input_units`].
+pub fn open_input_unit(kind: DongleKind, unit: &str) -> io::Result<Box<dyn ReportSource>> {
+    let (_, node) = nodes(kind).into_iter().find(|(u, _)| u == unit).ok_or_else(|| not_found(kind))?;
+    let file = OpenOptions::new().read(true).open(node)?;
     Ok(Box::new(HidrawReader { file }))
 }
 

@@ -5,9 +5,9 @@
 
 #![allow(non_snake_case)] // COM method names
 
-use crate::dongle::{parse_usb_ids, DongleKind, DongleNames};
+use crate::dongle::{parse_usb_ids, DongleId, DongleNames};
 use crate::event::Event;
-use crate::switcher::{AudioBackend, Device};
+use crate::switcher::{pick_output, AudioBackend, Device};
 use std::ffi::c_void;
 use std::iter::once;
 use std::sync::mpsc::Sender;
@@ -101,7 +101,7 @@ impl WinAudio {
     pub fn usb_ids_of(&self, id: &str) -> Option<(u16, u16)> {
         let wide: Vec<u16> = id.encode_utf16().chain(once(0)).collect();
         let dev = unsafe { self.enumerator.GetDevice(PCWSTR(wide.as_ptr())) }.ok()?;
-        usb_ids(&dev)
+        connected_device(&dev).and_then(|id| parse_usb_ids(&id))
     }
 
     /// Start posting default-device and device-list changes to `tx`.
@@ -128,23 +128,26 @@ impl WinAudio {
     fn describe(&self, dev: &IMMDevice) -> Result<Device> {
         let id = device_id(dev)?;
         let name = friendly_name(dev).unwrap_or_default();
-        let dongle = self.names.classify(&name, usb_ids(dev));
-        Ok(Device { id, name, dongle })
+        let behind = connected_device(dev);
+        let dongle = self.names.classify(&name, behind.as_deref().and_then(parse_usb_ids));
+        // Which dongle of the model: only worth working out for a dongle's own output.
+        let unit = dongle.and(behind).and_then(|b| crate::usb_win::composite_unit(&b));
+        Ok(Device { id, name, dongle, unit })
     }
 }
 
-/// USB vendor and product id of the device behind an output, found by asking the output's device
-/// topology which device it is connected to (for a USB headset that is the USB audio interface,
-/// whose path contains `vid_xxxx&pid_xxxx`). `None` when the output is not a USB one or the
-/// topology cannot be read; the caller then falls back to the output's name.
-fn usb_ids(dev: &IMMDevice) -> Option<(u16, u16)> {
+/// The id of the device behind an output, found by asking the output's device topology which
+/// device it is connected to (for a USB headset that is the USB audio interface, whose path
+/// contains `vid_xxxx&pid_xxxx`, and whose parent is the dongle itself). `None` when the topology
+/// cannot be read.
+fn connected_device(dev: &IMMDevice) -> Option<String> {
     unsafe {
         let topology: IDeviceTopology = dev.Activate(CLSCTX_ALL, None).ok()?;
         let connector = topology.GetConnector(0).ok()?;
         let p = connector.GetDeviceIdConnectedTo().ok()?;
         let id = p.to_string().unwrap_or_default();
         CoTaskMemFree(Some(p.0 as *const c_void));
-        parse_usb_ids(&id)
+        Some(id)
     }
 }
 
@@ -181,8 +184,9 @@ impl AudioBackend for WinAudio {
         self.list_devices()
     }
 
-    fn find_dongle(&self, kind: DongleKind) -> Option<Device> {
-        self.list_devices().into_iter().find(|d| d.dongle == Some(kind))
+    fn find_dongle(&self, id: &DongleId) -> Option<Device> {
+        let devices = self.list_devices();
+        pick_output(&devices, id).cloned()
     }
 
     fn first_non_adapter(&self) -> Option<Device> {

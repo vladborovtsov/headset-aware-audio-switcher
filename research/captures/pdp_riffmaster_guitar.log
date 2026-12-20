@@ -1,0 +1,231 @@
+   0.054s device open
+   0.054s === STEP 1/11 [idle-on]: Guitar is ON and linked. Do NOTHING and keep it still for 10 seconds, then SPACE.
+  26.741s --- step [idle-on] done
+  26.741s === STEP 2/11 [headset-plug]: If the guitar has a headphone jack: plug a wired headset into it, wait 3 s, then SPACE. (s = skip)
+  56.213s [headset-plug] id=01 b30:00>60
+  62.579s --- step [headset-plug] done
+  62.579s === STEP 3/11 [headset-unplug]: Unplug the headset from the jack, wait 3 s, then SPACE. (s = skip)
+  67.156s [headset-unplug] id=01 b30:60>00
+  70.395s --- step [headset-unplug] done
+  70.395s === STEP 4/11 [headset-plug-2]: Plug the headset in again, wait 3 s, then SPACE. (s = skip)
+  78.356s [headset-plug-2] id=01 b30:00>60
+  79.949s --- step [headset-plug-2] done
+  79.949s === STEP 5/11 [headset-unplug-2]: Unplug it again, wait 3 s, then SPACE. (s = skip)
+  83.944s [headset-unplug-2] id=01 b30:60>00
+  85.834s --- step [headset-unplug-2] done
+  85.834s === STEP 6/11 [strum]: Strum down 3 times, then up 3 times, one second apart, then SPACE.
+  89.196s [strum] id=01 b5:0f>04
+  89.360s [strum] id=01 b5:04>0f
+  90.176s [strum] id=01 b5:0f>04
+  90.308s [strum] id=01 b5:04>0f
+  91.120s [strum] id=01 b5:0f>04
+  91.260s [strum] id=01 b5:04>0f
+  96.424s [strum] id=01 b5:0f>00
+  96.588s [strum] id=01 b5:00>0f
+  97.188s [strum] id=01 b5:0f>00
+  97.356s [strum] id=01 b5:00>0f
+  97.864s [strum] id=01 b5:0f>00
+  98.016s [strum] id=01 b5:00>0f
+  99.897s --- step [strum] done
+  99.897s === STEP 7/11 [buttons]: Press each fret / face button once, the PS button once, and move the whammy bar, then SPACE.
+ 105.568s [buttons] id=01 b1:80>77
+ 105.571s [buttons] id=01 b1:77>66 b2:80>81
+ 105.584s [buttons] id=01 b1:66>53
+ 105.591s [buttons] id=01 b1:53>3e
+ 105.596s [buttons] id=01 b1:3e>2a
+ 105.603s [buttons] id=01 b1:2a>1b
+ 105.611s [buttons] id=01 b1:1b>0f
+ 105.624s [buttons] id=01 b1:0f>04
+ 105.631s [buttons] id=01 b1:04>00
+ 105.724s [buttons] id=01 b1:00>15
+ 105.732s [buttons] id=01 b1:15>37
+ 105.739s [buttons] id=01 b1:37>72 b2:81>80
+ 105.752s [buttons] id=01 b1:72>80
+ 108.980s [buttons] id=01 b5:0f>2f b46:00>01
+ 109.112s [buttons] id=01 b5:2f>0f b46:01>00
+ 109.576s [buttons] id=01 b5:0f>4f b46:00>02
+ 109.696s [buttons] id=01 b5:4f>0f b46:02>00
+ 110.468s [buttons] id=01 b5:0f>8f b46:00>04
+ 110.584s [buttons] id=01 b5:8f>0f b46:04>00
+ 110.915s [buttons] id=01 b5:0f>1f b46:00>08
+ 111.048s [buttons] id=01 b5:1f>0f b46:08>00
+ 111.316s [buttons] id=01 b6:00>01 b46:00>10
+ 111.448s [buttons] id=01 b6:01>00 b46:10>00
+ 112.307s [buttons] id=01 b5:0f>4f b6:00>40 b47:00>02
+ 112.431s [buttons] id=01 b5:4f>0f b6:40>00 b47:02>00
+ 112.740s [buttons] id=01 b5:0f>8f b6:00>40 b47:00>04
+ 112.863s [buttons] id=01 b5:8f>0f b6:40>00 b47:04>00
+ 113.116s [buttons] id=01 b5:0f>1f b6:00>40 b47:00>08
+ 113.236s [buttons] id=01 b5:1f>0f b6:40>00 b47:08>00
+ 113.523s [buttons] id=01 b6:00>41 b47:00>10
+ 113.652s [buttons] id=01 b6:41>00 b47:10>00
+ 114.796s [buttons] id=01 b44:00>02
+ 114.808s [buttons] id=01 b44:02>0f
+ 114.811s [buttons] id=01 b44:0f>16
+ 114.820s [buttons] id=01 b44:16>1d
+ 114.831s [buttons] id=01 b44:1d>24
+ 114.839s [buttons] id=01 b44:24>2c
+ 114.848s [buttons] id=01 b44:2c>35
+ 114.851s [buttons] id=01 b44:35>3f
+ 114.859s [buttons] id=01 b44:3f>4b
+ 114.871s [buttons] id=01 b44:4b>52
+ 114.875s [buttons] id=01 b44:52>5a
+ 114.887s [buttons] id=01 b44:5a>64
+ 114.891s [buttons] id=01 b44:64>6e
+ 114.899s [buttons] id=01 b44:6e>7a
+ 114.911s [buttons] id=01 b44:7a>83
+ 114.915s [buttons] id=01 b44:83>8d
+ 114.927s [buttons] id=01 b44:8d>99
+ 114.931s [buttons] id=01 b44:99>a6
+ 114.939s [buttons] id=01 b44:a6>b4
+ 114.951s [buttons] id=01 b44:b4>c4
+ 114.955s [buttons] id=01 b44:c4>cd
+ 114.963s [buttons] id=01 b44:cd>d4
+ 114.971s [buttons] id=01 b44:d4>d9
+ 114.979s [buttons] id=01 b44:d9>df
+ 114.991s [buttons] id=01 b44:df>e4
+ 114.995s [buttons] id=01 b44:e4>e9
+ 115.003s [buttons] id=01 b44:e9>ec
+ 115.011s [buttons] id=01 b44:ec>ef
+ 115.019s [buttons] id=01 b44:ef>f1
+ 115.031s [buttons] id=01 b44:f1>f2
+ 115.143s [buttons] id=01 b44:f2>eb
+ 115.151s [buttons] id=01 b44:eb>df
+ 115.155s [buttons] id=01 b44:df>d6
+ 115.167s [buttons] id=01 b44:d6>cd
+ 115.171s [buttons] id=01 b44:cd>bf
+ 115.179s [buttons] id=01 b44:bf>ae
+ 115.191s [buttons] id=01 b44:ae>9e
+ 115.199s [buttons] id=01 b44:9e>90
+ 115.203s [buttons] id=01 b44:90>85
+ 115.211s [buttons] id=01 b44:85>7a
+ 115.223s [buttons] id=01 b44:7a>6f
+ 115.231s [buttons] id=01 b44:6f>63
+ 115.235s [buttons] id=01 b44:63>57
+ 115.251s [buttons] id=01 b44:57>4f
+ 115.255s [buttons] id=01 b44:4f>47
+ 115.263s [buttons] id=01 b44:47>3d
+ 115.275s [buttons] id=01 b44:3d>33
+ 115.279s [buttons] id=01 b44:33>2a
+ 115.287s [buttons] id=01 b44:2a>23
+ 115.291s [buttons] id=01 b44:23>1d
+ 115.303s [buttons] id=01 b44:1d>16
+ 115.311s [buttons] id=01 b44:16>0f
+ 115.315s [buttons] id=01 b44:0f>0a
+ 115.327s [buttons] id=01 b44:0a>00
+ 115.712s [buttons] id=01 b44:00>0c
+ 115.715s [buttons] id=01 b44:0c>16
+ 115.727s [buttons] id=01 b44:16>1e
+ 115.731s [buttons] id=01 b44:1e>26
+ 115.743s [buttons] id=01 b44:26>30
+ 115.751s [buttons] id=01 b44:30>3b
+ 115.756s [buttons] id=01 b44:3b>48
+ 115.767s [buttons] id=01 b44:48>52
+ 115.771s [buttons] id=01 b44:52>5c
+ 115.783s [buttons] id=01 b44:5c>67
+ 115.791s [buttons] id=01 b44:67>75
+ 115.799s [buttons] id=01 b44:75>81
+ 115.803s [buttons] id=01 b44:81>8d
+ 115.811s [buttons] id=01 b44:8d>9e
+ 115.827s [buttons] id=01 b44:9e>af
+ 115.831s [buttons] id=01 b44:af>c6
+ 115.835s [buttons] id=01 b44:c6>d2
+ 115.847s [buttons] id=01 b44:d2>dc
+ 115.851s [buttons] id=01 b44:dc>e8
+ 115.863s [buttons] id=01 b44:e8>f3
+ 115.871s [buttons] id=01 b44:f3>f9
+ 115.875s [buttons] id=01 b44:f9>fa
+ 115.887s [buttons] id=01 b44:fa>fd
+ 115.891s [buttons] id=01 b44:fd>ff
+ 116.035s [buttons] id=01 b44:ff>f5
+ 116.047s [buttons] id=01 b44:f5>ed
+ 116.051s [buttons] id=01 b44:ed>e4
+ 116.063s [buttons] id=01 b44:e4>db
+ 116.071s [buttons] id=01 b44:db>d2
+ 116.075s [buttons] id=01 b44:d2>c8
+ 116.087s [buttons] id=01 b44:c8>b8
+ 116.091s [buttons] id=01 b44:b8>a5
+ 116.103s [buttons] id=01 b44:a5>97
+ 116.115s [buttons] id=01 b44:97>8a
+ 116.119s [buttons] id=01 b44:8a>80
+ 116.131s [buttons] id=01 b44:80>76
+ 116.135s [buttons] id=01 b44:76>6b
+ 116.143s [buttons] id=01 b44:6b>62
+ 116.151s [buttons] id=01 b44:62>57
+ 116.155s [buttons] id=01 b44:57>4f
+ 116.163s [buttons] id=01 b44:4f>47
+ 116.171s [buttons] id=01 b44:47>3b
+ 116.183s [buttons] id=01 b44:3b>30
+ 116.191s [buttons] id=01 b44:30>27
+ 116.199s [buttons] id=01 b44:27>20
+ 116.211s [buttons] id=01 b44:20>19
+ 116.215s [buttons] id=01 b44:19>12
+ 116.223s [buttons] id=01 b44:12>0e
+ 116.231s [buttons] id=01 b44:0e>08
+ 116.239s [buttons] id=01 b44:08>00
+ 116.515s [buttons] id=01 b44:00>06
+ 116.527s [buttons] id=01 b44:06>14
+ 116.535s [buttons] id=01 b44:14>1f
+ 116.539s [buttons] id=01 b44:1f>29
+ 116.551s [buttons] id=01 b44:29>37
+ 116.559s [buttons] id=01 b44:37>47
+ 116.567s [buttons] id=01 b44:47>54
+ 116.575s [buttons] id=01 b44:54>61
+ 116.579s [buttons] id=01 b44:61>71
+ 116.595s [buttons] id=01 b44:71>81
+ 116.599s [buttons] id=01 b44:81>90
+ 116.611s [buttons] id=01 b44:90>a5
+ 116.615s [buttons] id=01 b44:a5>bf
+ 116.623s [buttons] id=01 b44:bf>d0
+ 116.631s [buttons] id=01 b44:d0>db
+ 116.639s [buttons] id=01 b44:db>e8
+ 116.647s [buttons] id=01 b44:e8>f4
+ 116.655s [buttons] id=01 b44:f4>fb
+ 116.659s [buttons] id=01 b44:fb>ff
+ 116.807s [buttons] id=01 b44:ff>f0
+ 116.811s [buttons] id=01 b44:f0>dd
+ 116.823s [buttons] id=01 b44:dd>d0
+ 116.835s [buttons] id=01 b44:d0>c0
+ 116.839s [buttons] id=01 b44:c0>aa
+ 116.847s [buttons] id=01 b44:aa>98
+ 116.851s [buttons] id=01 b44:98>89
+ 116.867s [buttons] id=01 b44:89>7e
+ 116.875s [buttons] id=01 b44:7e>75
+ 116.879s [buttons] id=01 b44:75>6c
+ 116.887s [buttons] id=01 b44:6c>63
+ 116.891s [buttons] id=01 b44:63>59
+ 116.903s [buttons] id=01 b44:59>4f
+ 116.915s [buttons] id=01 b44:4f>40
+ 116.919s [buttons] id=01 b44:40>29
+ 116.927s [buttons] id=01 b44:29>14
+ 116.935s [buttons] id=01 b44:14>00
+ 125.111s [buttons] id=01 b7:00>01
+ 125.203s [buttons] id=01 b7:01>00
+ 126.588s --- step [buttons] done
+ 126.588s === STEP 8/11 [guitar-off]: Switch the guitar OFF. Wait 10 s (the dongle may disappear from USB), then SPACE.
+ 132.187s [guitar-off] id=01 b7:00>01
+ 141.879s [guitar-off] DEVICE GONE (Input/output error)
+ 147.106s --- step [guitar-off] done
+ 147.106s === STEP 9/11 [guitar-on]: Switch the guitar ON. Wait until it is linked again (up to ~15 s), then SPACE.
+ 156.655s [guitar-on] DEVICE BACK
+ 161.686s --- step [guitar-on] done
+ 161.686s === STEP 10/11 [idle-on-2]: Do NOTHING for 10 seconds, then SPACE.
+ 167.672s --- step [idle-on-2] done
+ 167.672s === STEP 11/11 [guitar-off-2]: Switch the guitar OFF again. Wait 10 s, then SPACE (last step).
+ 171.319s [guitar-off-2] id=01 b7:00>01
+ 181.015s [guitar-off-2] DEVICE GONE (Input/output error)
+ 182.345s --- step [guitar-off-2] done
+ 182.345s noisy offsets during idle (ignored in live lines): [45]
+ 182.345s === SUMMARY: per step: reports, rate, gone/back, offsets whose value set differs from idle-on ===
+ 182.345s [idle-on] reports=907 rate=34/s gone=0 back=0 
+ 182.345s [headset-plug] reports=1295 rate=36/s gone=0 back=0 b30:{00,60}
+ 182.345s [headset-unplug] reports=316 rate=40/s gone=0 back=0 b30:{00,60}
+ 182.345s [headset-plug-2] reports=372 rate=39/s gone=0 back=0 b30:{00,60}
+ 182.345s [headset-unplug-2] reports=251 rate=43/s gone=0 back=0 b30:{00,60}
+ 182.345s [strum] reports=478 rate=34/s gone=0 back=0 b5:{00,04,0f}
+ 182.345s [buttons] reports=1060 rate=40/s gone=0 back=0 b1:{04,0f,1b,2a,3e,53,66,77,80} b2:{80,81} b5:{0f,1f,2f,4f,8f} b6:{00,01,40,41} b7:{00,01} b44:{00,02,0f,16,1d,24,2c,35,3f} b46:{00,01,02,04,08,10} b47:{00,02,04,08,10}
+ 182.346s [guitar-off] reports=358 rate=34/s gone=1 back=0 b7:{00,01}
+ 182.346s [guitar-on] reports=167 rate=11/s gone=0 back=1 
+ 182.346s [idle-on-2] reports=200 rate=33/s gone=0 back=0 
+ 182.346s [guitar-off-2] reports=292 rate=34/s gone=1 back=0 b7:{00,01}
+ 182.346s done

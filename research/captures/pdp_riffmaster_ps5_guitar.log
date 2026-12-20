@@ -1,0 +1,59 @@
+   0.053s device open
+   0.053s === STEP 1/11 [idle-on]: Guitar is ON and linked. Do NOTHING and keep it still for 10 seconds, then SPACE.
+   8.664s --- step [idle-on] done
+   8.664s === STEP 2/11 [headset-plug]: If the guitar has a headphone jack: plug a wired headset into it, wait 3 s, then SPACE. (s = skip)
+  25.200s [headset-plug] id=01 b30:08>68
+  30.389s --- step [headset-plug] done
+  30.389s === STEP 3/11 [headset-unplug]: Unplug the headset from the jack, wait 3 s, then SPACE. (s = skip)
+  35.532s [headset-unplug] id=01 b30:68>08
+  36.606s --- step [headset-unplug] done
+  36.606s === STEP 4/11 [headset-plug-2]: Plug the headset in again, wait 3 s, then SPACE. (s = skip)
+  42.292s [headset-plug-2] id=01 b10:01>00 b42:00>08
+  42.495s [headset-plug-2] id=01 b42:08>00
+  44.279s [headset-plug-2] id=01 b30:08>68
+  48.516s --- step [headset-plug-2] done
+  48.516s === STEP 5/11 [headset-unplug-2]: Unplug it again, wait 3 s, then SPACE. (s = skip)
+  53.703s [headset-unplug-2] id=01 b30:68>08
+  55.170s --- step [headset-unplug-2] done
+  55.170s === STEP 6/11 [strum]: Strum down 3 times, then up 3 times, one second apart, then SPACE.
+  60.943s [strum] id=01 b8:0f>04
+  61.103s [strum] id=01 b8:04>0f
+  61.587s [strum] id=01 b8:0f>04
+  61.751s [strum] id=01 b8:04>0f
+  62.167s [strum] id=01 b8:0f>04
+  62.435s [strum] id=01 b8:04>0f
+  63.574s --- step [strum] done
+  63.574s === STEP 7/11 [buttons]: Press each fret / face button once, the PS button once, and move the whammy bar, then SPACE.
+  64.115s [buttons] id=01 b8:0f>00
+  64.287s [buttons] id=01 b8:00>0f
+  64.635s [buttons] id=01 b8:0f>00
+  64.786s [buttons] id=01 b8:00>0f
+  65.098s [buttons] id=01 b8:0f>00
+  65.238s [buttons] id=01 b8:00>0f
+  66.017s --- step [buttons] done
+  66.017s === STEP 8/11 [guitar-off]: Switch the guitar OFF. Wait 10 s (the dongle may disappear from USB), then SPACE.
+  71.762s [guitar-off] id=01 b10:00>01
+  81.510s [guitar-off] DEVICE GONE (Input/output error)
+  83.508s --- step [guitar-off] done
+  83.508s === STEP 9/11 [guitar-on]: Switch the guitar ON. Wait until it is linked again (up to ~15 s), then SPACE.
+  94.526s [guitar-on] DEVICE BACK
+  97.984s --- step [guitar-on] done
+  97.984s === STEP 10/11 [idle-on-2]: Do NOTHING for 10 seconds, then SPACE.
+ 103.649s --- step [idle-on-2] done
+ 103.649s === STEP 11/11 [guitar-off-2]: Switch the guitar OFF again. Wait 10 s, then SPACE (last step).
+ 117.594s [guitar-off-2] DEVICE GONE (Input/output error)
+ 121.459s --- step [guitar-off-2] done
+ 121.459s noisy offsets during idle (ignored in live lines): [12, 13, 56, 57, 58, 59, 60, 61, 62, 63]
+ 121.459s === SUMMARY: per step: reports, rate, gone/back, offsets whose value set differs from idle-on ===
+ 121.459s [idle-on] reports=284 rate=33/s gone=0 back=0 
+ 121.459s [headset-plug] reports=772 rate=36/s gone=0 back=0 b30:{08,68}
+ 121.460s [headset-unplug] reports=259 rate=42/s gone=0 back=0 b30:{08,68}
+ 121.460s [headset-plug-2] reports=449 rate=38/s gone=0 back=0 b10:{00,01} b30:{08,68} b42:{00,08}
+ 121.460s [headset-unplug-2] reports=274 rate=41/s gone=0 back=0 b10:{00} b30:{08,68}
+ 121.460s [strum] reports=282 rate=34/s gone=0 back=0 b8:{04,0f} b10:{00}
+ 121.460s [buttons] reports=87 rate=36/s gone=0 back=0 b8:{00,0f} b10:{00}
+ 121.460s [guitar-off] reports=356 rate=33/s gone=1 back=0 b10:{00,01}
+ 121.460s [guitar-on] reports=114 rate=8/s gone=0 back=1 b14:{7e} b15:{c9}
+ 121.460s [idle-on-2] reports=188 rate=33/s gone=0 back=0 b14:{7e} b15:{c9}
+ 121.460s [guitar-off-2] reports=305 rate=33/s gone=1 back=0 b14:{7e} b15:{c9}
+ 121.461s done

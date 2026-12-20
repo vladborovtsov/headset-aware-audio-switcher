@@ -1,17 +1,20 @@
 # headset-aware-audio-switcher
 
 Windows background tool (command line **and** tray app): make a headset dongle — the **PlayStation
-Link adapter** or the older **PULSE wireless dongle** — the default sound output **only while a
-headset is actually connected to it**, and switch back to the previous output (e.g. the TV) when
-the headset disconnects. Both dongles can be plugged in at once: **the headset that connected
-last gets the output**, and when it goes away the other one takes over if it is still on.
+Link adapter**, the older **PULSE wireless dongle** or the **PDP RiffMaster guitar** dongles (PS4 and
+PS5 models; a headset plugged into the guitar) — the default sound output **only while a headset is actually
+connected to it**, and switch back to the previous output (e.g. the TV) when the headset
+disconnects. Several dongles can be plugged in at once: **the headset that connected last gets
+the output**, and when it goes away the other one takes over if it is still on.
 
 Without it, Windows makes a dongle the default the moment it is plugged in — because it
 enumerates as a USB audio device whether or not a headset is paired.
 
 > **Status:** the PlayStation Link adapter works on a real Windows machine (headset connect ->
 > adapter becomes the default, disconnect -> previous output restored). The PULSE dongle support
-> was developed from Linux captures only and is **not yet tried on Windows**. Early version, see
+> was tried on Windows. The PDP guitar dongles were tried on Windows with two guitars in PS4 mode at
+> once (each headset switches to its own guitar's output, the last one connected wins); the PS5 mode
+> was captured on Linux only. Early version, see
 > [Status](#status).
 
 ## Disclaimer
@@ -35,6 +38,11 @@ decompiled. Use at your own risk — see the [license](LICENSE).
      start-up its state is **unknown** until the headset reports something (switch it off and
      on); until then it is treated as "no headset".
      See [`docs/OBSERVATIONS-ps-pulse-dongle.md`](docs/OBSERVATIONS-ps-pulse-dongle.md).
+   - *PDP RiffMaster guitar dongles (PS4 and PS5 models)*: two guitars of the same model are both listened to (a
+     headset on either counts; see Known limits). Each only exists on USB while the guitar is on, and then streams
+     the guitar's gamepad report about 34 times a second; one byte of it says whether a headset is
+     plugged into the guitar's jack. A change must hold for 4 reports (about 120 ms, `--pdp-debounce`).
+     See [`docs/OBSERVATIONS-pdp-riffmaster-guitar.md`](docs/OBSERVATIONS-pdp-riffmaster-guitar.md).
 2. **Switch the output.** Windows has no supported API to change the default output device, so
    the tool uses the undocumented `IPolicyConfig` COM interface (same as SoundSwitch/NirCmd),
    and listens to `IMMNotificationClient` to see when Windows changes the default itself.
@@ -86,6 +94,9 @@ headset-aware-audio-switcher --version       # print the version
 --interval-ms <n>              # PlayStation Link poll interval, default 250
 --debounce <n>                 # identical samples needed to accept a change, default 2
 --pulse-grace-ms <n>           # PULSE: a lost link must last this long to count, default 2000
+--pdp-ps4-name <text>          # same for the PDP guitar for PS4 (default: "guitar for ps4")
+--pdp-ps5-name <text>          # same for the PDP guitar for PS5 (default: "guitar for ps5")
+--pdp-debounce <n>             # PDP: identical reports needed to accept a plug/unplug, default 4
 --no-update-check              # 'run': do not look for new releases in the background
 --check                        # 'update': only report (exit 0 up to date, 10 update available)
 -y, --yes                      # 'update': install without asking
@@ -168,6 +179,8 @@ src/dongle.rs      the supported dongles and how their output names are matched
 src/headset.rs     PlayStation Link: decode feature reports -> headset state (pure, tested)
 src/poller.rs      PlayStation Link: polling loop + debouncer (tested)
 src/pulse.rs       PULSE dongle: decode input reports, track link up/down with a grace time (tested)
+src/pdp.rs         PDP guitar dongle: headset-plugged flag in the gamepad report (tested)
+src/input.rs       listen loop shared by the dongles that push input reports
 src/detect.rs      one detector thread per dongle
 src/switcher.rs    the switching policy, behind an AudioBackend trait (tested with a mock)
 src/audio_win.rs   WASAPI enumeration, default-change notifications, IPolicyConfig  [Windows]
@@ -185,6 +198,7 @@ src/http_win.rs    HTTPS transport for the updater via ureq + Windows SChannel  
 scripts/           gen-third-party.py regenerates THIRD-PARTY-LICENSES.md
 docs/OBSERVATIONS.md   what the adapter does, measured
 docs/OBSERVATIONS-ps-pulse-dongle.md  the older PULSE dongle (054c:0d5e), measured
+docs/OBSERVATIONS-pdp-riffmaster-guitar.md  the PDP RiffMaster guitar dongles (0e6f:024a PS4, 0e6f:0249 PS5), measured
 docs/RESEARCH-GUIDE.md  how to research another dongle by hand (read-only method, checklist, traps)
 research/          Python scripts and raw captures used to find all of the above
 ```
@@ -214,6 +228,16 @@ research/          Python scripts and raw captures used to find all of the above
   with usage page `0xFF01`, which Windows lists as a separate device; if the tool cannot open it,
   `status` says `not readable`. Its state is unknown until the headset first reports something,
   and the way its output is recognised (USB ids, with the name as a fallback) has only been seen on one machine.
+- **Two dongles of the same model** (e.g. two PDP guitars in PS4 mode) are told apart by the USB device
+  they are: the HID interface and the audio output of one dongle share a parent in the Windows device tree, and
+  that parent is the key (`devices` and `status` show its last six characters as `unit …xxxxxx`, they should
+  agree). Tried on Windows with two PDP guitars in PS4 mode: each headset switched to its own guitar's output
+  and the last one connected won. If the key cannot be worked out, a dongle falls back to "the first output of its
+  model", which is right for one dongle per model and may pick the wrong guitar with two.
+- **PDP guitar dongles on Windows**: the PS4 mode works (two guitars at once). The PS5 mode, a guitar being
+  switched off and on while the program runs, and headphones without a microphone were not tried there. The guitar's
+  gamepad collection is read (usage page `0x01`); `status` says `not readable` if that cannot be opened. The audio
+  output Windows creates for it is recognised by its USB ids (name fallback `guitar for ps4` / `guitar for ps5`).
 - **Earbuds: one ear leaving a pair is not detected** (the adapter keeps reporting the link
   as up); the headset fully disconnecting is. Connection state does not distinguish ears.
 - **Another program holding the HID interface** (e.g. Sony's own software) should not block

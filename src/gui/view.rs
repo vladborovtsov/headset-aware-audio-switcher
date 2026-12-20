@@ -65,7 +65,7 @@ pub fn headset_line(status: &Status) -> (String, Color32) {
 pub fn dongle_status(status: &Status, kind: DongleKind) -> String {
     let state = match status.headsets.get(&kind) {
         None => "checking...".to_string(),
-        Some(h) if !h.readable => "not found (not plugged in?)".to_string(),
+        Some(h) if !h.readable => "not found (not plugged in, or switched off)".to_string(),
         // Some dongles only report changes, so right after start-up their state is not known.
         Some(h) if !h.known => "plugged in, state unknown until the headset reports (switch it off and on)".to_string(),
         Some(h) if h.connected && !h.name.is_empty() => format!("headset connected: {}", h.name),
@@ -211,7 +211,7 @@ mod tests {
     use headset_aware_audio_switcher::switcher::Device;
 
     fn dev(id: &str, name: &str, adapter: bool) -> Device {
-        Device { id: id.into(), name: name.into(), dongle: adapter.then_some(DongleKind::PsLink) }
+        Device { id: id.into(), name: name.into(), dongle: adapter.then_some(DongleKind::PsLink), unit: None }
     }
 
     fn headset(connected: bool, readable: bool, name: &str) -> HeadsetState {
@@ -327,7 +327,7 @@ mod tests {
         h.get_by_label_contains("Headset connected: PULSE Elite");
         h.get_by_label_contains("v9.9.9");
         h.get_by_label("headset connected: PULSE Elite; output present");
-        h.get_by_label("checking...");
+        assert_eq!(h.query_all_by_label("checking...").count(), 3, "the three dongles that have not reported yet");
         h.get_by_label("Speakers (PlayStation Link Adapter)");
     }
 
@@ -391,7 +391,7 @@ mod tests {
         for i in 0..300 {
             s.log.push_back(format!("[{i:8.1}s] a fairly long log line that will not fit the window width at all"));
         }
-        let mut h = Harness::builder().with_size(egui::vec2(420.0, 360.0)).build_ui_state(
+        let mut h = Harness::builder().with_size(egui::vec2(420.0, 400.0)).build_ui_state(
             |ui, st: &mut State| {
                 let vm = ViewModel { status: &st.status, version: "9.9.9", update: &st.update, autostart: false, message: None };
                 let a = show(ui, &vm);
@@ -402,7 +402,7 @@ mod tests {
         h.run();
         h.get_by_label("Log").click(); // expand the log
         h.run();
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420.0, 360.0));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420.0, 400.0));
         for name in ["Hide to tray", "Quit"] {
             let r = h.get_by_label(name).rect();
             assert!(screen.contains_rect(r), "{name} is outside the window: {r:?}");
