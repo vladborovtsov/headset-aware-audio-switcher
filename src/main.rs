@@ -43,7 +43,7 @@ COMMANDS:
 OPTIONS:
     --adapter-name <text>   Output device whose name contains this text (case-insensitive)
                             belongs to the PlayStation Link adapter.  [default: playstation link]
-    --pulse-name <text>     Same for the older PULSE wireless dongle.  [default: wireless headset]
+    --pulse-name <text>     Same for the older PULSE wireless dongle.  [default: wireless stereo headset]
     --interval-ms <n>       Poll interval of the PlayStation Link adapter.  [default: 250]
     --debounce <n>          Identical samples in a row needed to accept a change.  [default: 2]
     --pulse-grace-ms <n>    The PULSE dongle must report a lost link for this long before it
@@ -209,7 +209,8 @@ fn devices(opts: &Options) -> ExitCode {
         if let Some(kind) = d.dongle {
             tags.push(kind.label());
         }
-        println!("{}  {}\n    {}", if tags.is_empty() { "-".to_string() } else { tags.join(", ") }, d.name, d.id);
+        let usb = audio.usb_ids_of(&d.id).map_or("no USB ids".to_string(), |(v, p)| format!("USB {v:04x}:{p:04x}"));
+        println!("{}  {}\n    {} ({usb})", if tags.is_empty() { "-".to_string() } else { tags.join(", ") }, d.name, d.id);
     }
     ExitCode::SUCCESS
 }

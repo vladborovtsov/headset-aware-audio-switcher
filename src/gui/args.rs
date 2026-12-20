@@ -30,7 +30,7 @@ OPTIONS:
     --minimized             Start hidden in the tray.
     --adapter-name <text>   Output device whose name contains this text (case-insensitive)
                             belongs to the PlayStation Link adapter.  [default: playstation link]
-    --pulse-name <text>     Same for the older PULSE wireless dongle.  [default: wireless headset]
+    --pulse-name <text>     Same for the older PULSE wireless dongle.  [default: wireless stereo headset]
     -V, --version           Print the version.
     -h, --help              Show this text.
 
@@ -70,7 +70,7 @@ mod tests {
 
     #[test]
     fn defaults_and_options() {
-        assert_eq!(p(&[]), Parsed::Run(Args { minimized: false, adapter_name: "playstation link".into(), pulse_name: "wireless headset".into() }));
+        assert_eq!(p(&[]), Parsed::Run(Args { minimized: false, adapter_name: "playstation link".into(), pulse_name: "wireless stereo headset".into() }));
         assert_eq!(
             p(&["--minimized", "--adapter-name", "pdp", "--pulse-name", "pulse"]),
             Parsed::Run(Args { minimized: true, adapter_name: "pdp".into(), pulse_name: "pulse".into() })

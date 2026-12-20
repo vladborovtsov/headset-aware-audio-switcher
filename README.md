@@ -82,7 +82,7 @@ headset-aware-audio-switcher --version       # print the version
 
 --adapter-name <text>          # output whose name contains this is the PlayStation Link adapter's
                                # (case-insensitive, default: "playstation link")
---pulse-name <text>            # same for the PULSE dongle (default: "wireless headset")
+--pulse-name <text>            # same for the PULSE dongle (default: "wireless stereo headset")
 --interval-ms <n>              # PlayStation Link poll interval, default 250
 --debounce <n>                 # identical samples needed to accept a change, default 2
 --pulse-grace-ms <n>           # PULSE: a lost link must last this long to count, default 2000
@@ -94,9 +94,12 @@ headset-aware-audio-switcher --version       # print the version
 First thing to try on Windows, before `run`:
 
 1. `headset-aware-audio-switcher devices` — each dongle's output should be tagged with its name.
-   If it is not, look at the name Windows gave it and pass `--adapter-name "<part of that name>"`
-   (PlayStation Link) or `--pulse-name "<part of that name>"` (PULSE; the default `wireless headset`
-   is only a guess from the USB product name and has not been checked on Windows).
+   An output is matched to a dongle by the USB ids of the device behind it (`USB 054c:0d5e`
+   is shown next to it), which do not change with the USB port or the Windows language. If the
+   ids cannot be read, the output's name is used instead: pass `--adapter-name "<part of that name>"`
+   (PlayStation Link, default `playstation link`) or `--pulse-name "<part of that name>"`
+   (PULSE, default `wireless stereo headset`; Windows shows `Speakers (Wireless Stereo Headset)`,
+   or `Speakers (2- Wireless Stereo Headset)` when the dongle was moved to another USB port).
 2. `headset-aware-audio-switcher status` — with a PlayStation Link headset on, expect `CONNECTED`;
    with it off, `disconnected`. The PULSE dongle only says that it is plugged in. If a dongle
    says `not readable`, its HID path could not be opened (see [Known risks](#known-risks)).
@@ -210,7 +213,7 @@ research/          Python scripts and raw captures used to find all of the above
 - **PULSE dongle on Windows** has not been tried. Its input report `0xB0` sits in the HID collection
   with usage page `0xFF01`, which Windows lists as a separate device; if the tool cannot open it,
   `status` says `not readable`. Its state is unknown until the headset first reports something,
-  and the Windows output name is a guess (see above).
+  and the way its output is recognised (USB ids, with the name as a fallback) has only been seen on one machine.
 - **Earbuds: one ear leaving a pair is not detected** (the adapter keeps reporting the link
   as up); the headset fully disconnecting is. Connection state does not distinguish ears.
 - **Another program holding the HID interface** (e.g. Sony's own software) should not block

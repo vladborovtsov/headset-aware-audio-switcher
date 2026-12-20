@@ -5,7 +5,7 @@
 
 #![allow(non_snake_case)] // COM method names
 
-use crate::dongle::{DongleKind, DongleNames};
+use crate::dongle::{parse_usb_ids, DongleKind, DongleNames};
 use crate::event::Event;
 use crate::switcher::{AudioBackend, Device};
 use std::ffi::c_void;
@@ -14,7 +14,7 @@ use std::sync::mpsc::Sender;
 use windows::core::{implement, interface, IUnknown, IUnknown_Vtbl, Result, GUID, HRESULT, PCWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::{
-    eCommunications, eConsole, eMultimedia, eRender, EDataFlow, ERole, IMMDevice, IMMDeviceEnumerator,
+    eCommunications, eConsole, eMultimedia, eRender, EDataFlow, ERole, IDeviceTopology, IMMDevice, IMMDeviceEnumerator,
     IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator, DEVICE_STATE, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
@@ -97,6 +97,13 @@ impl WinAudio {
         }
     }
 
+    /// The USB ids behind the output with this id (for diagnostics), if they can be found.
+    pub fn usb_ids_of(&self, id: &str) -> Option<(u16, u16)> {
+        let wide: Vec<u16> = id.encode_utf16().chain(once(0)).collect();
+        let dev = unsafe { self.enumerator.GetDevice(PCWSTR(wide.as_ptr())) }.ok()?;
+        usb_ids(&dev)
+    }
+
     /// Start posting default-device and device-list changes to `tx`.
     pub fn watch(&mut self, tx: Sender<Event>) -> Result<()> {
         let client: IMMNotificationClient = Notifier { tx }.into();
@@ -121,8 +128,23 @@ impl WinAudio {
     fn describe(&self, dev: &IMMDevice) -> Result<Device> {
         let id = device_id(dev)?;
         let name = friendly_name(dev).unwrap_or_default();
-        let dongle = self.names.classify(&name);
+        let dongle = self.names.classify(&name, usb_ids(dev));
         Ok(Device { id, name, dongle })
+    }
+}
+
+/// USB vendor and product id of the device behind an output, found by asking the output's device
+/// topology which device it is connected to (for a USB headset that is the USB audio interface,
+/// whose path contains `vid_xxxx&pid_xxxx`). `None` when the output is not a USB one or the
+/// topology cannot be read; the caller then falls back to the output's name.
+fn usb_ids(dev: &IMMDevice) -> Option<(u16, u16)> {
+    unsafe {
+        let topology: IDeviceTopology = dev.Activate(CLSCTX_ALL, None).ok()?;
+        let connector = topology.GetConnector(0).ok()?;
+        let p = connector.GetDeviceIdConnectedTo().ok()?;
+        let id = p.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(p.0 as *const c_void));
+        parse_usb_ids(&id)
     }
 }
 
