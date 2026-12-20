@@ -1,0 +1,84 @@
+   0.000s === STEP 1/18 [idle-off]: Headset is OFF. Do NOTHING for 10 seconds, then press SPACE.
+  11.213s --- step [idle-off] done
+  11.213s === STEP 2/18 [power-on]: Switch the headset ON. Wait until it is connected (you hear the connect sound), then SPACE.
+  22.438s [power-on] REPORT b0 01 64 50 ed 59 11 0a
+  22.633s [power-on] REPORT b0 01 64 50 ed 5a 11 0a  changed b5:59>5a
+  25.037s --- step [power-on] done
+  25.037s === STEP 3/18 [idle-on]: Do NOTHING for 15 seconds, then SPACE.
+  43.367s --- step [idle-on] done
+  43.367s === STEP 4/18 [game-btn]: Press the GAME button 4 times, a second apart. Then SPACE.
+  54.124s [game-btn] REPORT b0 01 64 50 ed 13 11 0a  changed b5:5a>13
+  56.048s [game-btn] REPORT b0 01 64 50 ed 13 11 0a  (same)
+  58.124s [game-btn] REPORT b0 01 64 50 ed 13 11 0a  (same)
+  60.325s [game-btn] REPORT b0 01 64 50 ed 13 11 0a  (same)
+  63.130s --- step [game-btn] done
+  63.130s === STEP 5/18 [chat-btn]: Press the CHAT button 4 times, a second apart. Then SPACE.
+  66.120s [chat-btn] REPORT b0 01 5a 50 ed 14 11 0a  changed b2:64>5a b5:13>14
+  67.621s [chat-btn] REPORT b0 01 50 50 ed 14 11 0a  changed b2:5a>50
+  69.117s [chat-btn] REPORT b0 01 46 50 ed 14 11 0a  changed b2:50>46
+  70.617s [chat-btn] REPORT b0 01 3c 50 ed 14 11 0a  changed b2:46>3c
+  72.144s --- step [chat-btn] done
+  72.144s === STEP 6/18 [vol-up]: Press VOLUME + 4 times, one click at a time, a second apart. Then SPACE.
+  77.113s [vol-up] REPORT b0 01 3c 50 ed 11 11 14  changed b5:14>11 b7:0a>14
+  79.209s [vol-up] REPORT b0 02 3c 50 ed 11 11 1e  changed b1:01>02 b7:14>1e
+  81.108s [vol-up] REPORT b0 02 3c 50 ed 11 11 28  changed b7:1e>28
+  83.007s [vol-up] REPORT b0 03 3c 50 ed 11 11 32  changed b1:02>03 b7:28>32
+  84.328s --- step [vol-up] done
+  84.328s === STEP 7/18 [vol-down]: Press VOLUME - 4 times, one click at a time, a second apart. Then SPACE.
+  91.205s [vol-down] REPORT b0 02 3c 50 ed 12 11 28  changed b1:03>02 b5:11>12 b7:32>28
+  92.602s [vol-down] REPORT b0 02 3c 50 ed 12 11 1e  changed b7:28>1e
+  94.302s [vol-down] REPORT b0 01 3c 50 ed 12 11 14  changed b1:02>01 b7:1e>14
+  95.604s [vol-down] REPORT b0 01 3c 50 ed 12 11 0a  changed b7:14>0a
+  96.414s --- step [vol-down] done
+  96.414s === STEP 8/18 [mic-mute]: Switch the MIC to muted (off) ONCE, wait 3 s. Then SPACE.
+ 108.400s [mic-mute] REPORT b0 01 3c 50 ef 15 11 0a  changed b4:ed>ef b5:12>15
+ 114.846s --- step [mic-mute] done
+ 114.846s === STEP 9/18 [mic-unmute]: Switch the MIC back on ONCE, wait 3 s. Then SPACE.
+ 116.897s [mic-unmute] REPORT b0 01 3c 50 ed 15 11 0a  changed b4:ef>ed
+ 121.704s --- step [mic-unmute] done
+ 121.704s === STEP 10/18 [mic-mute-2]: Switch the MIC off again, wait 3 s. Then SPACE.
+ 126.494s [mic-mute-2] REPORT b0 01 3c 50 ef 15 11 0a  changed b4:ed>ef
+ 129.486s --- step [mic-mute-2] done
+ 129.486s === STEP 11/18 [mic-unmute-2]: Switch the MIC on again, wait 3 s. Then SPACE.
+ 130.693s [mic-unmute-2] REPORT b0 01 3c 50 ed 15 11 0a  changed b4:ef>ed
+ 135.030s --- step [mic-unmute-2] done
+ 135.030s === STEP 12/18 [monitor-on]: Switch MONITOR (mic sidetone) ON ONCE, wait 3 s. Then SPACE.
+ 145.283s --- step [monitor-on] done
+ 145.283s === STEP 13/18 [monitor-off]: Switch MONITOR OFF ONCE, wait 3 s. Then SPACE.
+ 150.991s --- step [monitor-off] done
+ 150.991s === STEP 14/18 [monitor-on-2]: Switch MONITOR ON again, wait 3 s. Then SPACE.
+ 153.655s --- step [monitor-on-2] done
+ 153.655s === STEP 15/18 [monitor-off-2]: Switch MONITOR OFF again, wait 3 s. Then SPACE.
+ 156.316s --- step [monitor-off-2] done
+ 156.317s === STEP 16/18 [power-off]: Switch the headset OFF. Wait 10 s. Then SPACE.
+ 160.886s [power-off] REPORT b0 01 3c 50 e9 59 11 0a  changed b4:ed>e9 b5:15>59
+ 161.155s [power-off] REPORT b0 01 3c 50 e1 5b 11 0a  changed b4:e9>e1 b5:59>5b
+ 173.519s --- step [power-off] done
+ 173.519s === STEP 17/18 [power-on-2]: Switch the headset ON again, wait until connected, then SPACE.
+ 184.869s [power-on-2] REPORT b0 01 3c 50 ed 59 11 0a  changed b4:e1>ed b5:5b>59
+ 185.063s [power-on-2] REPORT b0 01 3c 50 ed 5a 11 0a  changed b5:59>5a
+ 187.650s --- step [power-on-2] done
+ 187.650s === STEP 18/18 [power-off-2]: Switch the headset OFF again. Wait 10 s. Then SPACE (this is the last step).
+ 194.958s [power-off-2] REPORT b0 01 3c 50 e9 59 11 0a  changed b4:ed>e9 b5:5a>59
+ 195.225s [power-off-2] REPORT b0 01 3c 50 e1 5b 11 0a  changed b4:e9>e1 b5:59>5b
+ 198.421s --- step [power-off-2] done
+ 198.421s === SUMMARY (distinct reports per step) ===
+ 198.421s [idle-off] no reports
+ 198.421s [power-on] b0 01 64 50 ed 59 11 0a x1; b0 01 64 50 ed 5a 11 0a x1
+ 198.421s [idle-on] no reports
+ 198.421s [game-btn] b0 01 64 50 ed 13 11 0a x4
+ 198.421s [chat-btn] b0 01 5a 50 ed 14 11 0a x1; b0 01 50 50 ed 14 11 0a x1; b0 01 46 50 ed 14 11 0a x1; b0 01 3c 50 ed 14 11 0a x1
+ 198.421s [vol-up] b0 01 3c 50 ed 11 11 14 x1; b0 02 3c 50 ed 11 11 1e x1; b0 02 3c 50 ed 11 11 28 x1; b0 03 3c 50 ed 11 11 32 x1
+ 198.421s [vol-down] b0 02 3c 50 ed 12 11 28 x1; b0 02 3c 50 ed 12 11 1e x1; b0 01 3c 50 ed 12 11 14 x1; b0 01 3c 50 ed 12 11 0a x1
+ 198.421s [mic-mute] b0 01 3c 50 ef 15 11 0a x1
+ 198.421s [mic-unmute] b0 01 3c 50 ed 15 11 0a x1
+ 198.421s [mic-mute-2] b0 01 3c 50 ef 15 11 0a x1
+ 198.421s [mic-unmute-2] b0 01 3c 50 ed 15 11 0a x1
+ 198.421s [monitor-on] no reports
+ 198.421s [monitor-off] no reports
+ 198.421s [monitor-on-2] no reports
+ 198.421s [monitor-off-2] no reports
+ 198.421s [power-off] b0 01 3c 50 e9 59 11 0a x1; b0 01 3c 50 e1 5b 11 0a x1
+ 198.421s [power-on-2] b0 01 3c 50 ed 59 11 0a x1; b0 01 3c 50 ed 5a 11 0a x1
+ 198.421s [power-off-2] b0 01 3c 50 e9 59 11 0a x1; b0 01 3c 50 e1 5b 11 0a x1
+ 198.421s done

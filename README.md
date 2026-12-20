@@ -159,6 +159,8 @@ src/update.rs      release check, checksum + signature verification, exe swap (t
 src/http_win.rs    HTTPS transport for the updater via ureq + Windows SChannel       [Windows]
 scripts/           gen-third-party.py regenerates THIRD-PARTY-LICENSES.md
 docs/OBSERVATIONS.md   what the adapter does, measured
+docs/OBSERVATIONS-ps-pulse-dongle.md  the older PULSE dongle (054c:0d5e): researched, not supported yet
+docs/RESEARCH-GUIDE.md  how to research another dongle by hand (read-only method, checklist, traps)
 research/          Python scripts and raw captures used to find all of the above
 ```
 

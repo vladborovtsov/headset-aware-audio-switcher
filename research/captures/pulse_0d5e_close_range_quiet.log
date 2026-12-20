@@ -1,0 +1,78 @@
+   0.017s KEYS: n=switched ON  f=switched OFF  a=out of range/sound dropped  b=back in range  t=toggle tone  g=glitch  q=quit
+   0.017s Start with the headset OFF. Press n at the moment you switch it ON.
+  59.709s REPORT b0 02 32 50 ed 59 11 28
+  59.903s REPORT b0 02 32 50 ed 5a 11 28
+  65.678s KEY n  (switched ON)
+  65.678s QUIET PERIOD started: leave everything alone for 5 minutes (no tone, no touching)
+  65.678s quiet period: 299 s left
+ 125.839s quiet period: 239 s left
+ 185.997s quiet period: 179 s left
+ 246.154s quiet period: 119 s left
+ 306.316s quiet period: 59 s left
+ 365.719s QUIET PERIOD OVER. Now: press t to start the tone, walk away until the sound drops (press a), come back (press b), then press f when you switch it off, then q.
+ 389.341s REPORT b0 02 32 64 e9 59 11 28
+ 389.606s REPORT b0 02 32 64 e1 5b 11 28
+ 393.071s KEY f  (switched OFF)
+ 425.881s REPORT b0 02 32 50 ed 59 11 28
+ 426.075s REPORT b0 02 32 50 ed 5a 11 28
+ 428.391s KEY n  (switched ON)
+ 451.668s REPORT b0 02 32 50 e9 59 11 28
+ 451.937s REPORT b0 02 32 50 e1 5b 11 28
+ 453.467s KEY f  (switched OFF)
+ 462.384s REPORT b0 02 32 50 ed 59 11 28
+ 462.577s REPORT b0 02 32 50 ed 5a 11 28
+ 463.809s KEY n  (switched ON)
+ 466.274s REPORT b0 02 32 50 ef 15 11 28
+ 468.576s REPORT b0 02 32 50 ed 15 11 28
+ 473.069s REPORT b0 02 32 50 ef 15 11 28
+ 478.664s REPORT b0 02 32 50 ed 15 11 28
+ 493.657s REPORT b0 02 32 50 ed 15 11 28
+ 495.158s REPORT b0 02 32 50 ed 15 11 28
+ 497.057s REPORT b0 02 32 50 ef 15 11 28
+ 498.055s REPORT b0 02 32 50 ed 15 11 28
+ 499.253s REPORT b0 02 32 50 ef 15 11 28
+ 501.450s REPORT b0 02 32 50 ed 15 11 28
+ 508.745s REPORT b0 02 32 50 ef 15 11 28
+ 509.546s REPORT b0 02 32 50 ed 15 11 28
+ 530.441s REPORT b0 02 32 50 ef 15 11 28
+ 531.440s REPORT b0 02 32 50 ed 15 11 28
+ 561.431s REPORT b0 02 3c 50 ed 13 11 28
+ 562.430s REPORT b0 02 46 50 ed 13 11 28
+ 563.929s REPORT b0 02 3c 50 ed 14 11 28
+ 564.526s REPORT b0 02 32 50 ed 14 11 28
+ 565.425s REPORT b0 02 28 50 ed 14 11 28
+ 565.828s REPORT b0 02 1e 50 ed 14 11 28
+ 566.027s REPORT b0 02 14 50 ed 14 11 28
+ 566.325s REPORT b0 02 0a 50 ed 14 11 28
+ 566.524s REPORT b0 02 00 50 ed 14 11 28
+ 566.827s REPORT b0 02 00 50 ed 14 11 28
+ 567.025s REPORT b0 02 00 50 ed 14 11 28
+ 567.225s REPORT b0 02 00 50 ed 14 11 28
+ 567.423s REPORT b0 02 00 50 ed 14 11 28
+ 568.626s REPORT b0 02 0a 50 ed 13 11 28
+ 568.924s REPORT b0 02 14 50 ed 13 11 28
+ 569.123s REPORT b0 02 1e 50 ed 13 11 28
+ 569.426s REPORT b0 02 28 50 ed 13 11 28
+ 569.625s REPORT b0 02 32 50 ed 13 11 28
+ 569.823s REPORT b0 02 3c 50 ed 13 11 28
+ 570.122s REPORT b0 02 46 50 ed 13 11 28
+ 570.330s REPORT b0 02 50 50 ed 13 11 28
+ 570.524s REPORT b0 02 5a 50 ed 13 11 28
+ 570.822s REPORT b0 02 64 50 ed 13 11 28
+ 571.026s REPORT b0 02 64 50 ed 13 11 28
+ 571.324s REPORT b0 02 64 50 ed 13 11 28
+ 571.523s REPORT b0 02 64 50 ed 13 11 28
+ 571.722s REPORT b0 02 64 50 ed 13 11 28
+ 572.025s REPORT b0 02 64 50 ed 13 11 28
+ 572.224s REPORT b0 02 64 50 ed 13 11 28
+ 572.522s REPORT b0 02 64 50 ed 13 11 28
+ 575.419s REPORT b0 03 64 50 ed 11 11 32
+ 576.120s REPORT b0 03 64 50 ed 11 11 3c
+ 577.322s REPORT b0 03 64 50 ed 12 11 32
+ 577.621s REPORT b0 02 64 50 ed 12 11 28
+ 577.919s REPORT b0 02 64 50 ed 12 11 1e
+ 578.226s REPORT b0 01 64 50 ed 12 11 14
+ 578.520s REPORT b0 01 64 50 ed 12 11 0a
+ 578.818s REPORT b0 00 64 50 ed 12 11 00
+ 579.121s REPORT b0 00 64 50 ed 12 11 00
+ 592.016s done

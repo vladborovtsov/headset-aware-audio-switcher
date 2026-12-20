@@ -13,7 +13,9 @@ previous output (e.g. the TV) when it disconnects. Two programs share one librar
 
 Windows is the target; the logic is plain Rust and is developed and tested on Linux.
 Planned, not built: more dongles (PDP, DualSense over USB), microphone switching, headset buttons/mute.
-Device research is in `docs/OBSERVATIONS.md`; read it before touching detection.
+Device research is in `docs/OBSERVATIONS.md` (PS Link adapter) and `docs/OBSERVATIONS-ps-pulse-dongle.md`
+(older PULSE dongle, researched, not supported yet); read them before touching detection. To research another
+dongle, follow `docs/RESEARCH-GUIDE.md` (read-only methods only).
 
 ## Layout
 
@@ -30,7 +32,8 @@ src/testing.rs        shared test doubles (cfg(test))
 src/audio_win.rs, hid_win.rs, http_win.rs, single_instance.rs, update_task.rs   Windows only
 src/hid_linux.rs      /dev/hidraw source, to test against real hardware on Linux
 src/gui/              egui app: view.rs (pure, tested headless), app.rs, tray.rs, autostart.rs, win_main.rs, args.rs
-docs/                 OBSERVATIONS.md (device research), RELEASING.md (release + signing)
+docs/                 OBSERVATIONS.md + OBSERVATIONS-ps-pulse-dongle.md (device research), RESEARCH-GUIDE.md (how to research a new dongle),
+                      RELEASING.md (release + signing)
 research/             Python sniffing tools and redacted captures
 scripts/              gen-third-party.py (+ license-texts/)
 ```

@@ -1,0 +1,112 @@
+   0.018s KEYS: n=switched ON  f=switched OFF  a=out of range/sound dropped  b=back in range  t=toggle tone  g=glitch  q=quit
+   0.018s Start with the headset OFF. Press n at the moment you switch it ON.
+  58.783s REPORT b0 02 32 50 ed 59 11 28
+  58.977s REPORT b0 02 32 50 ed 5a 11 28
+  59.739s KEY n  (switched ON)
+  59.739s QUIET PERIOD started: leave everything alone for 5 minutes (no tone, no touching)
+  59.739s quiet period: 299 s left
+  69.617s KEY t  (tone on)
+  69.643s TONE started
+  84.520s KEY g  (glitch)
+  92.305s KEY g  (glitch)
+  96.501s KEY g  (glitch)
+ 104.093s KEY g  (glitch)
+ 119.863s quiet period: 239 s left
+ 130.089s KEY t  (tone off)
+ 130.217s TONE stopped
+ 131.740s KEY t  (tone on)
+ 131.830s TONE started
+ 132.676s KEY t  (tone off)
+ 132.805s TONE stopped
+ 133.059s KEY t  (tone on)
+ 133.114s TONE started
+ 136.078s REPORT b0 02 32 50 e5 5b 11 28
+ 136.442s KEY g  (glitch)
+ 137.198s REPORT b0 02 32 50 ed 59 11 28
+ 137.397s REPORT b0 02 32 50 ed 5a 11 28
+ 144.733s KEY g  (glitch)
+ 152.894s REPORT b0 02 32 50 e5 5b 11 28
+ 154.340s KEY g  (glitch)
+ 154.903s REPORT b0 02 32 50 ed 59 11 28
+ 155.098s REPORT b0 02 32 50 ed 5a 11 28
+ 156.949s REPORT b0 02 32 50 e5 5b 11 28
+ 157.804s REPORT b0 02 32 50 ed 59 11 28
+ 157.998s REPORT b0 02 32 50 ed 5a 11 28
+ 158.928s REPORT b0 02 32 50 e5 5b 11 28
+ 160.187s REPORT b0 02 32 50 e5 5b 11 28
+ 160.578s KEY g  (glitch)
+ 161.078s KEY g  (glitch)
+ 161.604s REPORT b0 02 32 50 ed 59 11 28
+ 161.798s REPORT b0 02 32 50 ed 5a 11 28
+ 162.548s KEY g  (glitch)
+ 166.537s REPORT b0 02 32 50 e5 5b 11 28
+ 167.466s KEY g  (glitch)
+ 169.120s REPORT b0 02 32 50 ed 59 11 28
+ 169.296s REPORT b0 02 32 50 ed 5a 11 28
+ 176.418s REPORT b0 02 32 50 e5 5b 11 28
+ 176.792s KEY g  (glitch)
+ 176.803s REPORT b0 02 32 50 ed 59 11 28
+ 176.998s REPORT b0 02 32 50 ed 5a 11 28
+ 180.002s quiet period: 179 s left
+ 184.802s KEY g  (glitch)
+ 192.400s REPORT b0 02 32 50 e5 5b 11 28
+ 193.024s KEY g  (glitch)
+ 193.098s REPORT b0 02 32 50 ed 59 11 28
+ 193.292s REPORT b0 02 32 50 ed 5a 11 28
+ 240.103s quiet period: 119 s left
+ 300.187s quiet period: 59 s left
+ 359.765s QUIET PERIOD OVER. Now: press t to start the tone, walk away until the sound drops (press a), come back (press b), then press f when you switch it off, then q.
+ 365.238s REPORT b0 02 32 50 e5 5b 11 28
+ 365.719s REPORT b0 02 32 50 ed 59 11 28
+ 365.913s REPORT b0 02 32 50 ed 5a 11 28
+ 377.061s REPORT b0 02 32 50 e5 5b 11 28
+ 378.105s KEY a  (out of range / sound dropped)
+ 379.516s REPORT b0 02 32 50 ed 59 11 28
+ 379.864s REPORT b0 02 32 50 e5 5b 11 28
+ 381.413s REPORT b0 02 32 50 ed 59 11 28
+ 381.607s REPORT b0 02 32 50 ed 5a 11 28
+ 383.041s KEY b  (back in range / sound back)
+ 385.563s REPORT b0 02 32 50 e5 5b 11 28
+ 387.045s KEY a  (out of range / sound dropped)
+ 390.807s REPORT b0 02 32 50 ed 59 11 28
+ 391.001s REPORT b0 02 32 50 ed 5a 11 28
+ 391.827s KEY b  (back in range / sound back)
+ 394.023s REPORT b0 02 32 50 e5 5b 11 28
+ 397.792s KEY a  (out of range / sound dropped)
+ 399.902s REPORT b0 02 32 50 ed 59 11 28
+ 400.164s REPORT b0 02 32 50 ed 5a 11 28
+ 401.658s KEY b  (back in range / sound back)
+ 403.661s REPORT b0 02 32 50 e5 5b 11 28
+ 405.057s KEY a  (out of range / sound dropped)
+ 406.402s REPORT b0 02 32 50 ed 59 11 28
+ 406.595s REPORT b0 02 32 50 ed 5a 11 28
+ 408.314s KEY b  (back in range / sound back)
+ 410.414s REPORT b0 02 32 50 e5 5b 11 28
+ 412.512s KEY a  (out of range / sound dropped)
+ 414.099s REPORT b0 02 32 50 ed 59 11 28
+ 414.294s REPORT b0 02 32 50 ed 5a 11 28
+ 415.154s KEY b  (back in range / sound back)
+ 417.054s REPORT b0 02 32 50 e5 5b 11 28
+ 418.042s KEY a  (out of range / sound dropped)
+ 419.395s REPORT b0 02 32 50 ed 59 11 28
+ 419.589s REPORT b0 02 32 50 ed 5a 11 28
+ 420.601s KEY b  (back in range / sound back)
+ 422.566s REPORT b0 02 32 50 e5 5b 11 28
+ 423.795s KEY a  (out of range / sound dropped)
+ 425.389s REPORT b0 02 32 50 ed 59 11 28
+ 425.584s REPORT b0 02 32 50 ed 5a 11 28
+ 426.131s KEY b  (back in range / sound back)
+ 427.552s REPORT b0 02 32 50 e5 5b 11 28
+ 429.191s KEY a  (out of range / sound dropped)
+ 431.387s REPORT b0 02 32 50 ed 59 11 28
+ 431.581s REPORT b0 02 32 50 ed 5a 11 28
+ 432.175s KEY b  (back in range / sound back)
+ 436.018s REPORT b0 02 32 50 e5 5b 11 28
+ 437.541s REPORT b0 02 32 50 e5 5b 11 28
+ 439.694s REPORT b0 02 32 50 ed 59 11 28
+ 439.875s REPORT b0 02 32 50 ed 5a 11 28
+ 443.437s KEY b  (back in range / sound back)
+ 451.172s REPORT b0 02 32 50 e9 59 11 28
+ 451.435s REPORT b0 02 32 50 e1 5b 11 28
+ 454.291s KEY f  (switched OFF)
+ 457.057s done
