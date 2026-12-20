@@ -1,6 +1,6 @@
 [package]
 name = "headset-aware-audio-switcher"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2021"
 description = "Stops USB headset dongles from hijacking your default audio devices. Switches the output (and later the microphone) to the dongle only while a headset is actually connected, then restores your previous devices, e.g. TV speakers. Windows, Rust. Supports PlayStation Link (PULSE Elite/Explore); more dongles planned."
 license = "MIT"
