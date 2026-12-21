@@ -58,6 +58,36 @@ impl SavedStore for FileStore {
     }
 }
 
+/// An on/off setting, kept as a file in the config dir: the file is there when it is on.
+pub struct Flag {
+    path: PathBuf,
+}
+
+impl Flag {
+    /// `<config dir>/start_minimized`: the GUI starts hidden in the tray.
+    pub fn start_minimized() -> Self {
+        Self { path: config_dir().join("start_minimized") }
+    }
+
+    pub fn is_set(&self) -> bool {
+        self.path.exists()
+    }
+
+    pub fn set(&self, on: bool) -> std::io::Result<()> {
+        if on {
+            if let Some(dir) = self.path.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            fs::write(&self.path, "")
+        } else {
+            match fs::remove_file(&self.path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,6 +99,20 @@ mod tests {
         assert!(dir.ends_with("appdata"), "{dir:?}");
         #[cfg(not(windows))]
         assert!(dir.ends_with("headset-aware-audio-switcher"), "{dir:?}");
+    }
+
+    #[test]
+    fn a_flag_can_be_set_and_cleared() {
+        let dir = std::env::temp_dir().join(format!("hoas-flag-{}", std::process::id()));
+        let flag = Flag { path: dir.join("sub").join("start_minimized") };
+        assert!(!flag.is_set());
+        flag.set(false).expect("clearing an unset flag is fine");
+        flag.set(true).unwrap();
+        flag.set(true).unwrap();
+        assert!(flag.is_set());
+        flag.set(false).unwrap();
+        assert!(!flag.is_set());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

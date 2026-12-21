@@ -3,8 +3,9 @@
 
 use crate::args::Args;
 use crate::autostart;
+use crate::cloak::Cloak;
 use crate::tray::{IconKind, Tray, TrayAction};
-use crate::view::{self, Action, UpdateUi, ViewModel};
+use crate::view::{self, Action, HiddenStart, UpdateUi, ViewModel};
 use eframe::egui;
 use headset_aware_audio_switcher::engine::{self, EngineConfig, EngineHandle, Notify, Sink, Status};
 use headset_aware_audio_switcher::event::Command;
@@ -12,6 +13,7 @@ use headset_aware_audio_switcher::detect::DetectConfig;
 use headset_aware_audio_switcher::dongle::DongleNames;
 use headset_aware_audio_switcher::poller::PollConfig;
 use headset_aware_audio_switcher::pulse::PulseConfig;
+use headset_aware_audio_switcher::store::Flag;
 use headset_aware_audio_switcher::update::{self, ExeKind};
 use headset_aware_audio_switcher::update_task::{self, UpdateEvent};
 use std::sync::mpsc::{channel, Receiver};
@@ -23,6 +25,11 @@ pub struct App {
     status: Status,
     update: Arc<Mutex<UpdateUi>>,
     autostart: bool,
+    start_minimized: bool,
+    /// Set while a minimized start is under way.
+    hiding: Option<HiddenStart>,
+    /// Keeps the window invisible until it is hidden.
+    cloak: Option<Cloak>,
     message: Option<String>,
     tray: Option<Tray>,
     tray_rx: Receiver<TrayAction>,
@@ -63,8 +70,16 @@ impl App {
             }
         });
 
+        let start_minimized = Flag::start_minimized().is_set();
+        let hide_now = args.minimized || start_minimized;
+        // Without a tray icon the window ends up on the taskbar instead, so it is not cloaked.
+        let cloak = if hide_now && tray.is_some() { Cloak::new(cc) } else { None };
+
         Ok(Self {
             engine: Some(engine),
+            start_minimized,
+            hiding: hide_now.then(HiddenStart::default),
+            cloak,
             status: Status::default(),
             update,
             autostart: autostart::is_enabled(),
@@ -80,7 +95,11 @@ impl App {
         }
     }
 
-    fn show_window(ctx: &egui::Context) {
+    fn show_window(&mut self, ctx: &egui::Context) {
+        self.hiding = None;
+        if let Some(c) = self.cloak.take() {
+            c.lift();
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -131,6 +150,14 @@ impl App {
                 }
                 self.autostart = autostart::is_enabled();
             }
+            Action::SetStartMinimized(on) => {
+                let flag = Flag::start_minimized();
+                match flag.set(on) {
+                    Ok(()) => self.message = None,
+                    Err(e) => self.message = Some(format!("Start minimized: {e}")),
+                }
+                self.start_minimized = flag.is_set();
+            }
             Action::CheckUpdate => self.run_update_job(ctx, false),
             Action::InstallUpdate => self.run_update_job(ctx, true),
             Action::HideToTray => self.hide(ctx),
@@ -172,9 +199,15 @@ impl eframe::App for App {
         if let Some(e) = &self.engine {
             self.status = e.status();
         }
+        // The window has been told to hide in an earlier frame, so it can be uncloaked.
+        if self.hiding.is_none() {
+            if let Some(c) = self.cloak.take() {
+                c.lift();
+            }
+        }
         while let Ok(action) = self.tray_rx.try_recv() {
             match action {
-                TrayAction::Show => Self::show_window(ctx),
+                TrayAction::Show => self.show_window(ctx),
                 TrayAction::TogglePause => self.send(Command::Pause(!self.status.paused)),
                 TrayAction::Quit => self.quit(),
             }
@@ -194,10 +227,19 @@ impl eframe::App for App {
             version: update::VERSION,
             update: &update,
             autostart: self.autostart,
+            start_minimized: self.start_minimized,
             message: self.message.as_deref(),
         };
         let actions = view::show(ui, &vm);
         let ctx = ui.ctx().clone();
+        // Starting minimized (see `HiddenStart`).
+        if let Some(start) = self.hiding.as_mut() {
+            if start.should_hide(ctx.cumulative_frame_nr()) {
+                self.hiding = None;
+                self.hide(&ctx);
+            }
+            ctx.request_repaint();
+        }
         for a in actions {
             self.apply(&ctx, a);
         }

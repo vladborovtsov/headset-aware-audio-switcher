@@ -977,6 +977,7 @@ dependencies = [
  "hidapi",
  "libc",
  "native-tls",
+ "raw-window-handle",
  "serde_json",
  "sha2",
  "tray-icon",

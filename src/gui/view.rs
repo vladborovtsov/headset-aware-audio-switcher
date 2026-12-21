@@ -26,6 +26,7 @@ pub enum Action {
     SetReturnDevice(String),
     Pause(bool),
     SetAutostart(bool),
+    SetStartMinimized(bool),
     CheckUpdate,
     InstallUpdate,
     HideToTray,
@@ -37,8 +38,24 @@ pub struct ViewModel<'a> {
     pub version: &'a str,
     pub update: &'a UpdateUi,
     pub autostart: bool,
+    pub start_minimized: bool,
     /// An error to show, e.g. when "Start with Windows" could not be changed.
     pub message: Option<&'a str>,
+}
+
+/// When to hide the window of a minimized start: eframe shows it after painting the first frame,
+/// so it has to be hidden in a *later* frame. (egui may run the UI more than once within a frame,
+/// which is why this goes by frame number and not by call.)
+#[derive(Debug, Default)]
+pub struct HiddenStart {
+    first_frame: Option<u64>,
+}
+
+impl HiddenStart {
+    /// Call from every UI pass with the current frame number; true once the window can be hidden.
+    pub fn should_hide(&mut self, frame: u64) -> bool {
+        frame > *self.first_frame.get_or_insert(frame)
+    }
 }
 
 const GREEN: Color32 = Color32::from_rgb(46, 160, 67);
@@ -168,10 +185,16 @@ pub fn show(ui: &mut Ui, vm: &ViewModel) -> Vec<Action> {
         if ui.checkbox(&mut paused, "Pause switching").changed() {
             actions.push(Action::Pause(paused));
         }
-        let mut autostart = vm.autostart;
-        if ui.checkbox(&mut autostart, "Start with Windows").changed() {
-            actions.push(Action::SetAutostart(autostart));
-        }
+        ui.horizontal(|ui| {
+            let mut autostart = vm.autostart;
+            if ui.checkbox(&mut autostart, "Start with Windows").changed() {
+                actions.push(Action::SetAutostart(autostart));
+            }
+            let mut minimized = vm.start_minimized;
+            if ui.checkbox(&mut minimized, "Start minimized to tray").changed() {
+                actions.push(Action::SetStartMinimized(minimized));
+            }
+        });
         if let Some(m) = vm.message {
             ui.colored_label(Color32::from_rgb(200, 60, 50), m);
         }
@@ -247,7 +270,7 @@ mod tests {
     fn harness(status: Status, update: UpdateUi) -> Harness<'static, State> {
         Harness::new_ui_state(
             |ui, st: &mut State| {
-                let vm = ViewModel { status: &st.status, version: "9.9.9", update: &st.update, autostart: st.autostart, message: st.message.as_deref() };
+                let vm = ViewModel { status: &st.status, version: "9.9.9", update: &st.update, autostart: st.autostart, start_minimized: false, message: st.message.as_deref() };
                 let a = show(ui, &vm);
                 st.actions.extend(a);
             },
@@ -332,12 +355,22 @@ mod tests {
     }
 
     #[test]
+    fn a_minimized_start_hides_the_window_only_after_the_first_frame() {
+        let mut start = HiddenStart::default();
+        assert!(!start.should_hide(0));
+        assert!(!start.should_hide(0), "a second pass of the same frame");
+        assert!(start.should_hide(1));
+    }
+
+    #[test]
     fn clicking_the_checkboxes_and_buttons_produces_actions() {
         let mut h = harness(sample(), UpdateUi::Available("1.0.0".into()));
         h.run();
         h.get_by_label("Pause switching").click();
         h.run();
         h.get_by_label("Start with Windows").click();
+        h.run();
+        h.get_by_label("Start minimized to tray").click();
         h.run();
         h.get_by_label("Download and install").click();
         h.run();
@@ -347,7 +380,14 @@ mod tests {
         h.run();
         assert_eq!(
             h.state().actions,
-            vec![Action::Pause(true), Action::SetAutostart(true), Action::InstallUpdate, Action::HideToTray, Action::Quit]
+            vec![
+                Action::Pause(true),
+                Action::SetAutostart(true),
+                Action::SetStartMinimized(true),
+                Action::InstallUpdate,
+                Action::HideToTray,
+                Action::Quit
+            ]
         );
     }
 
@@ -393,7 +433,7 @@ mod tests {
         }
         let mut h = Harness::builder().with_size(egui::vec2(420.0, 400.0)).build_ui_state(
             |ui, st: &mut State| {
-                let vm = ViewModel { status: &st.status, version: "9.9.9", update: &st.update, autostart: false, message: None };
+                let vm = ViewModel { status: &st.status, version: "9.9.9", update: &st.update, autostart: false, start_minimized: false, message: None };
                 let a = show(ui, &vm);
                 st.actions.extend(a);
             },

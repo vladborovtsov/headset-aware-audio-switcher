@@ -70,7 +70,6 @@ pub fn main() {
         .with_title(TITLE)
         .with_inner_size([540.0, 480.0])
         .with_min_inner_size([460.0, 320.0])
-        .with_visible(!args.minimized)
         .with_icon(egui::IconData { rgba: icon_rgba(IconKind::Connected), width: 32, height: 32 });
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     let result = eframe::run_native(TITLE, options, Box::new(move |cc| Ok(Box::new(App::new(cc, &args)?))));

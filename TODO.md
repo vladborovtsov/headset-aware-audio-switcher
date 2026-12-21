@@ -4,6 +4,10 @@ Open items, newest thinking first. Delete an item when it is done; put research 
 
 ## To verify on real hardware
 
+- **Start minimized on Windows** (released in 0.4.0 without a Windows test). With the option on, the exe should come up as
+  a tray icon only, with no window or flash, and a click on the icon should open the window; same for *Start with
+  Windows*. With it off the window should appear as before.
+
 - **PDP RiffMaster guitar in PS5 mode on Windows.** Plug a headset in, check that `devices` tags the guitar's output and
   that `monitor` / `run` follow plug and unplug. Also a guitar being switched off and on while the program runs, and
   headphones without a microphone. (PS4 mode, two guitars at once, works.)

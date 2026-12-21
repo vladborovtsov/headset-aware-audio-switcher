@@ -24,9 +24,12 @@ hidapi = { version = "2", default-features = false, features = ["windows-native"
 ureq = { version = "2", default-features = false, features = ["native-tls"] }
 native-tls = "0.2"
 windows-core = "0.58"
+# To get the window handle from eframe.
+raw-window-handle = "0.6"
 windows = { version = "0.58", features = [
     "implement",
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_FunctionDiscovery",
     "Win32_Media_Audio",

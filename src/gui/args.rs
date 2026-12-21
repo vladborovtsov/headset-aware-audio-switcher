@@ -30,7 +30,7 @@ USAGE:
     headset-aware-audio-switcher-gui [OPTIONS]
 
 OPTIONS:
-    --minimized             Start hidden in the tray.
+    --minimized             Start hidden in the tray (also the \"Start minimized to tray\" option).
     --adapter-name <text>   Output device whose name contains this text (case-insensitive)
                             belongs to the PlayStation Link adapter.  [default: playstation link]
     --pulse-name <text>     Same for the older PULSE wireless dongle.  [default: wireless stereo headset]

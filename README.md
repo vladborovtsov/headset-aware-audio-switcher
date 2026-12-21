@@ -140,7 +140,8 @@ The command-line exe stays exactly as it was.
   is connected** (this is the "return to" device; choosing one applies it right away), *Pause
   switching*, *Start with Windows*, an update button and a log.
 - **Closing the window hides it to the tray**; use *Quit* (window or tray menu) to stop it.
-  `--minimized` starts it hidden.
+  *Start minimized to tray* (or `--minimized`) starts it with only the tray icon; click the icon to open the window.
+  The option is remembered as a file `appdata\start_minimized` next to the exe.
 - **Start with Windows** is opt-in and creates one shortcut (`headset-aware-audio-switcher.lnk`,
   starting the GUI with `--minimized`) in your Startup folder (`shell:startup`). There is no
   registry entry; delete the shortcut to undo. It points at the exe where it is now, so if you
