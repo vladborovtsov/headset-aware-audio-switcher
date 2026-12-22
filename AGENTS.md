@@ -88,8 +88,8 @@ commit `Cargo.lock` changes.
   automatic install: the background check only notifies.
 - **eframe shows every window after its first painted frame**, even one created hidden. A minimized start hides it
   again in the next frame (`HiddenStart`, by frame number, not UI pass) and cloaks it meanwhile (`cloak.rs`).
-- **The start notification is a tray balloon** (`notify.rs`, on `tray-icon`'s window, icon id 1: recheck that id when
-  upgrading `tray-icon`). The WinRT toast API would need a registry entry or Start menu shortcut, which the rules
+- **The start notification is a tray balloon** (`notify.rs`, on `tray-icon`'s window; the icon's number is not exposed, so the
+  low numbers are tried: assuming 1 was the 0.4.1 bug, it is 2). The WinRT toast API would need a registry entry or Start menu shortcut, which the rules
   forbid.
 - **egui font gotcha**: the bundled font lacks many symbols (e.g. U+25CF). Paint shapes instead of using
   glyphs. egui_kittest panics on missing glyphs, which is how this was found.

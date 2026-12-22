@@ -10,8 +10,10 @@ use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_INFO, NIIF_INFO, NIIF_NOSOUND, NIIF_RESPECT_QUIET_TIME, NIM_MODIFY, NOTIFYICONDATAW,
 };
 
-/// The id `tray-icon` gives the first (and here only) icon it creates.
-const ICON_ID: u32 = 1;
+/// `tray-icon` numbers its icon from a counter it also uses for other things, and does not tell the
+/// number. The icon's window holds only this one icon and Windows refuses a number that does not
+/// exist on it, so the low numbers are simply tried.
+const ICON_IDS: std::ops::RangeInclusive<u32> = 1..=16;
 /// At sign-in the taskbar may not be ready yet; keep trying this many times, a second apart.
 const ATTEMPTS: u32 = 60;
 /// How long the notification stays before the program removes it.
@@ -23,9 +25,12 @@ pub fn announce_start(window: isize) {
     std::thread::spawn(move || {
         for _ in 0..ATTEMPTS {
             std::thread::sleep(Duration::from_secs(1));
-            if set_balloon(window, "Headset-aware audio switcher", "Started and running in the tray.") {
+            let shown = ICON_IDS
+                .into_iter()
+                .find(|&id| set_balloon(window, id, "Headset-aware audio switcher", "Started and running in the tray."));
+            if let Some(id) = shown {
                 std::thread::sleep(SHOWN_FOR);
-                set_balloon(window, "", ""); // empty text removes it
+                set_balloon(window, id, "", ""); // empty text removes it
                 return;
             }
         }
@@ -33,11 +38,11 @@ pub fn announce_start(window: isize) {
 }
 
 /// Show (or, with empty `text`, remove) the icon's notification.
-fn set_balloon(window: isize, title: &str, text: &str) -> bool {
+fn set_balloon(window: isize, icon: u32, title: &str, text: &str) -> bool {
     let mut data = NOTIFYICONDATAW {
         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: HWND(window as *mut _),
-        uID: ICON_ID,
+        uID: icon,
         uFlags: NIF_INFO,
         dwInfoFlags: NIIF_INFO | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME,
         ..Default::default()
