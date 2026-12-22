@@ -99,6 +99,11 @@ impl Tray {
         Ok(Self { icon, pause_item: pause, kind: IconKind::Idle, tooltip })
     }
 
+    /// The window the icon belongs to, needed to attach a notification to it.
+    pub fn window_handle(&self) -> isize {
+        self.icon.window_handle() as isize
+    }
+
     /// Bring the icon, tooltip and menu check mark in line with the current state.
     pub fn update(&mut self, kind: IconKind, tooltip: &str, paused: bool) {
         if self.kind != kind {

@@ -146,6 +146,11 @@ The command-line exe stays exactly as it was.
   starting the GUI with `--minimized`) in your Startup folder (`shell:startup`). There is no
   registry entry; delete the shortcut to undo. It points at the exe where it is now, so if you
   move the exe, switch the option off and on again.
+- **Notify when started with Windows** (off by default): after a start through *Start with Windows* (or any start
+  with `--minimized`) a Windows notification says the program is running in the tray. The program removes it
+  after about 10 seconds; no notification is shown for a start you make yourself. It is attached to the tray
+  icon, so nothing is registered in Windows, and it follows Windows' notification and Focus settings. The option
+  is the file `appdata\notify_on_start` next to the exe.
 - **Only one watcher at a time**: the GUI and the command-line `run` refuse to start while the
   other is running, because two would fight over the default output.
 - It keeps its state in the same `appdata` folder next to the exe as the command-line tool.

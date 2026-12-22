@@ -41,7 +41,7 @@ src/store.rs          config dir + saved output
 src/testing.rs        shared test doubles (cfg(test))
 src/audio_win.rs, hid_win.rs, http_win.rs, single_instance.rs, update_task.rs   Windows only
 src/hid_linux.rs      /dev/hidraw source, to test against real hardware on Linux
-src/gui/              egui app: view.rs (pure, tested headless), app.rs, tray.rs, autostart.rs, cloak.rs, win_main.rs, args.rs
+src/gui/              egui app: view.rs (pure, tested headless), app.rs, tray.rs, autostart.rs, cloak.rs, notify.rs, win_main.rs, args.rs
 docs/                 OBSERVATIONS.md + OBSERVATIONS-ps-pulse-dongle.md (device research), RESEARCH-GUIDE.md (how to research a new dongle),
                       RELEASING.md (release + signing)
 research/             Python sniffing tools and redacted captures
@@ -88,6 +88,9 @@ commit `Cargo.lock` changes.
   automatic install: the background check only notifies.
 - **eframe shows every window after its first painted frame**, even one created hidden. A minimized start hides it
   again in the next frame (`HiddenStart`, by frame number, not UI pass) and cloaks it meanwhile (`cloak.rs`).
+- **The start notification is a tray balloon** (`notify.rs`, on `tray-icon`'s window, icon id 1: recheck that id when
+  upgrading `tray-icon`). The WinRT toast API would need a registry entry or Start menu shortcut, which the rules
+  forbid.
 - **egui font gotcha**: the bundled font lacks many symbols (e.g. U+25CF). Paint shapes instead of using
   glyphs. egui_kittest panics on missing glyphs, which is how this was found.
 - Keep Windows-only code behind `cfg(windows)` so Linux builds and tests keep working; test logic through

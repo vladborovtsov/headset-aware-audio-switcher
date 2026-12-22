@@ -16,6 +16,8 @@ mod autostart;
 #[cfg(windows)]
 mod cloak;
 #[cfg(windows)]
+mod notify;
+#[cfg(windows)]
 mod tray;
 #[cfg(windows)]
 mod win_main;

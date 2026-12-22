@@ -4,9 +4,9 @@ Open items, newest thinking first. Delete an item when it is done; put research 
 
 ## To verify on real hardware
 
-- **Start minimized on Windows** (released in 0.4.0 without a Windows test). With the option on, the exe should come up as
-  a tray icon only, with no window or flash, and a click on the icon should open the window; same for *Start with
-  Windows*. With it off the window should appear as before.
+- **Start notification on Windows** (released in 0.4.1 without a Windows test). Tick *Notify when started with Windows*, sign out and in (or run the GUI with
+  `--minimized`): a notification should appear and be gone after about 10 seconds, also from the notification
+  list (not certain Windows removes it there). With the option off, or a start by hand, there should be none.
 
 - **PDP RiffMaster guitar in PS5 mode on Windows.** Plug a headset in, check that `devices` tags the guitar's output and
   that `monitor` / `run` follow plug and unplug. Also a guitar being switched off and on while the program runs, and

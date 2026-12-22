@@ -69,6 +69,12 @@ impl Flag {
         Self { path: config_dir().join("start_minimized") }
     }
 
+    /// `<config dir>/notify_on_start`: the GUI shows a notification when it was started with
+    /// Windows.
+    pub fn notify_on_start() -> Self {
+        Self { path: config_dir().join("notify_on_start") }
+    }
+
     pub fn is_set(&self) -> bool {
         self.path.exists()
     }

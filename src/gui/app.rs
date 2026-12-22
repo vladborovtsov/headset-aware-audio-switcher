@@ -4,6 +4,7 @@
 use crate::args::Args;
 use crate::autostart;
 use crate::cloak::Cloak;
+use crate::notify;
 use crate::tray::{IconKind, Tray, TrayAction};
 use crate::view::{self, Action, HiddenStart, UpdateUi, ViewModel};
 use eframe::egui;
@@ -26,6 +27,7 @@ pub struct App {
     update: Arc<Mutex<UpdateUi>>,
     autostart: bool,
     start_minimized: bool,
+    notify_on_start: bool,
     /// Set while a minimized start is under way.
     hiding: Option<HiddenStart>,
     /// Keeps the window invisible until it is hidden.
@@ -74,10 +76,17 @@ impl App {
         let hide_now = args.minimized || start_minimized;
         // Without a tray icon the window ends up on the taskbar instead, so it is not cloaked.
         let cloak = if hide_now && tray.is_some() { Cloak::new(cc) } else { None };
+        // `--minimized` is what the "Start with Windows" shortcut passes: only that start is
+        // announced, not one the user made by hand.
+        let notify_on_start = Flag::notify_on_start().is_set();
+        if let Some(tray) = tray.as_ref().filter(|_| args.minimized && notify_on_start) {
+            notify::announce_start(tray.window_handle());
+        }
 
         Ok(Self {
             engine: Some(engine),
             start_minimized,
+            notify_on_start,
             hiding: hide_now.then(HiddenStart::default),
             cloak,
             status: Status::default(),
@@ -158,6 +167,14 @@ impl App {
                 }
                 self.start_minimized = flag.is_set();
             }
+            Action::SetNotifyOnStart(on) => {
+                let flag = Flag::notify_on_start();
+                match flag.set(on) {
+                    Ok(()) => self.message = None,
+                    Err(e) => self.message = Some(format!("Start notification: {e}")),
+                }
+                self.notify_on_start = flag.is_set();
+            }
             Action::CheckUpdate => self.run_update_job(ctx, false),
             Action::InstallUpdate => self.run_update_job(ctx, true),
             Action::HideToTray => self.hide(ctx),
@@ -228,6 +245,7 @@ impl eframe::App for App {
             update: &update,
             autostart: self.autostart,
             start_minimized: self.start_minimized,
+            notify_on_start: self.notify_on_start,
             message: self.message.as_deref(),
         };
         let actions = view::show(ui, &vm);

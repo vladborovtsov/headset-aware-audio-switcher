@@ -68,7 +68,7 @@ pub fn main() {
 
     let viewport = egui::ViewportBuilder::default()
         .with_title(TITLE)
-        .with_inner_size([540.0, 480.0])
+        .with_inner_size([540.0, 505.0])
         .with_min_inner_size([460.0, 320.0])
         .with_icon(egui::IconData { rgba: icon_rgba(IconKind::Connected), width: 32, height: 32 });
     let options = eframe::NativeOptions { viewport, ..Default::default() };
