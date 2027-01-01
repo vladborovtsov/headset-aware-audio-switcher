@@ -48,8 +48,10 @@ pub fn spawn(cfg: DetectConfig, stop: Arc<AtomicBool>, on_change: OnChange) -> V
             std::thread::spawn(move || match kind {
                 DongleKind::PsLink => {
                     poller::run(&mut crate::open_hid, &cfg.poll, &stop, &mut |s| {
-                        on_change(Detected::Headset(kind, s));
+                        // The dongle first, as `run_units` does: the other order would apply the
+                        // switching rules once more with a headset that is already gone.
                         on_change(Detected::Unit(DongleId::of(kind), s.connected));
+                        on_change(Detected::Headset(kind, s));
                     });
                 }
                 // The dongles that push reports: every unit of the model is listened to on its own.

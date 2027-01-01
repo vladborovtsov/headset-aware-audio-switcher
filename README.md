@@ -151,6 +151,11 @@ The command-line exe stays exactly as it was.
   after about 10 seconds; no notification is shown for a start you make yourself. It is attached to the tray
   icon, so nothing is registered in Windows, and it follows Windows' notification and Focus settings. The option
   is the file `appdata\notify_on_start` next to the exe.
+- **Notify when the output is switched** (on by default): a silent Windows notification names the output now in use
+  when the sound moves to a headset and when it moves back. Nothing is shown for an output you pick yourself, for a
+  dongle plugged in without a headset, or while switching is paused. Like the other notification it is removed after
+  about 10 seconds and follows Windows' notification settings, so Do Not Disturb (which Windows can turn on by itself
+  during games) may hold it back. Turning it off creates the file `appdata\no_switch_notification`.
 - **Only one watcher at a time**: the GUI and the command-line `run` refuse to start while the
   other is running, because two would fight over the default output.
 - It keeps its state in the same `appdata` folder next to the exe as the command-line tool.

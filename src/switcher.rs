@@ -148,6 +148,11 @@ impl<B: AudioBackend, S: SavedStore> Switcher<B, S> {
         self.connected.last().map(|id| id.kind)
     }
 
+    /// True when `dev` is the output of a dongle that has a headset connected.
+    pub fn has_headset(&self, dev: &Device) -> bool {
+        self.connected.iter().any(|id| owns(id, dev))
+    }
+
     /// A headset connected to, or disconnected from, the only dongle of this model (or one whose
     /// unit is not known). See [`Switcher::on_unit`].
     pub fn on_headset(&mut self, kind: DongleKind, connected: bool) {
@@ -182,7 +187,7 @@ impl<B: AudioBackend, S: SavedStore> Switcher<B, S> {
                 // The user (or we) moved to a normal device: that is the one to return to.
                 self.remember(&cur);
             }
-            Some(kind) if self.enabled && !self.connected.iter().any(|id| owns(id, &cur)) => {
+            Some(kind) if self.enabled && !self.has_headset(&cur) => {
                 // Windows auto-selected a freshly plugged-in dongle that has no headset on it.
                 (self.log)(&format!("{} became default without a headset; switching away", kind.label()));
                 self.reconcile();

@@ -4,7 +4,7 @@
 use crate::args::Args;
 use crate::autostart;
 use crate::cloak::Cloak;
-use crate::notify;
+use crate::notify::{Notice, Notifier};
 use crate::tray::{IconKind, Tray, TrayAction};
 use crate::view::{self, Action, HiddenStart, UpdateUi, ViewModel};
 use eframe::egui;
@@ -28,6 +28,11 @@ pub struct App {
     autostart: bool,
     start_minimized: bool,
     notify_on_start: bool,
+    notify_on_switch: bool,
+    /// None without a tray icon, which the notifications are attached to.
+    notifier: Option<Notifier>,
+    /// Number of the last output switch that was seen (see `Status::switched`).
+    seen_switch: u64,
     /// Set while a minimized start is under way.
     hiding: Option<HiddenStart>,
     /// Keeps the window invisible until it is hidden.
@@ -79,14 +84,18 @@ impl App {
         // `--minimized` is what the "Start with Windows" shortcut passes: only that start is
         // announced, not one the user made by hand.
         let notify_on_start = Flag::notify_on_start().is_set();
-        if let Some(tray) = tray.as_ref().filter(|_| args.minimized && notify_on_start) {
-            notify::announce_start(tray.window_handle());
+        let notifier = tray.as_ref().map(|t| Notifier::new(t.window_handle()));
+        if let Some(n) = notifier.as_ref().filter(|_| args.minimized && notify_on_start) {
+            n.show(Notice::started());
         }
 
         Ok(Self {
             engine: Some(engine),
             start_minimized,
             notify_on_start,
+            notify_on_switch: Flag::notify_on_switch().is_set(),
+            notifier,
+            seen_switch: 0,
             hiding: hide_now.then(HiddenStart::default),
             cloak,
             status: Status::default(),
@@ -175,6 +184,14 @@ impl App {
                 }
                 self.notify_on_start = flag.is_set();
             }
+            Action::SetNotifyOnSwitch(on) => {
+                let flag = Flag::notify_on_switch();
+                match flag.set(on) {
+                    Ok(()) => self.message = None,
+                    Err(e) => self.message = Some(format!("Switch notification: {e}")),
+                }
+                self.notify_on_switch = flag.is_set();
+            }
             Action::CheckUpdate => self.run_update_job(ctx, false),
             Action::InstallUpdate => self.run_update_job(ctx, true),
             Action::HideToTray => self.hide(ctx),
@@ -187,6 +204,18 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         } else {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+    }
+
+    /// Show a notification for an output switch that has not been seen yet.
+    fn announce_switch(&mut self) {
+        let Some((number, switched)) = &self.status.switched else { return };
+        if *number == self.seen_switch {
+            return;
+        }
+        self.seen_switch = *number;
+        if let Some(n) = self.notifier.as_ref().filter(|_| self.notify_on_switch) {
+            n.show(Notice::switched(switched));
         }
     }
 
@@ -235,6 +264,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
         self.sync_tray();
+        self.announce_switch();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -246,6 +276,7 @@ impl eframe::App for App {
             autostart: self.autostart,
             start_minimized: self.start_minimized,
             notify_on_start: self.notify_on_start,
+            notify_on_switch: self.notify_on_switch,
             message: self.message.as_deref(),
         };
         let actions = view::show(ui, &vm);

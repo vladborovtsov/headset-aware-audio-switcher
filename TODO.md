@@ -4,6 +4,10 @@ Open items, newest thinking first. Delete an item when it is done; put research 
 
 ## To verify on real hardware
 
+- **Switch notification on Windows.** Connect and disconnect a headset: one notification each way, naming the output.
+  Also with a guitar switched off while its headset is plugged in (Windows moves the output there), and none when
+  picking an output by hand or with the option off. The start notification should still work (it shares the code).
+
 - **PDP RiffMaster guitar in PS5 mode on Windows.** Plug a headset in, check that `devices` tags the guitar's output and
   that `monitor` / `run` follow plug and unplug. Also a guitar being switched off and on while the program runs, and
   headphones without a microphone. (PS4 mode, two guitars at once, works.)

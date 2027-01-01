@@ -7,6 +7,7 @@
 #![cfg_attr(not(windows), allow(dead_code))] // the window code is only used on Windows; tests cover it everywhere
 
 mod args;
+mod notify;
 mod view;
 
 #[cfg(windows)]
@@ -15,8 +16,6 @@ mod app;
 mod autostart;
 #[cfg(windows)]
 mod cloak;
-#[cfg(windows)]
-mod notify;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]

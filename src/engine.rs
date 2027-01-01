@@ -36,6 +36,57 @@ pub struct Status {
     /// False once the engine has stopped.
     pub running: bool,
     pub log: VecDeque<String>,
+    /// The last time the output moved to a headset or back, with a number that goes up each time
+    /// (so a user interface can tell a new one from one it has already shown).
+    pub switched: Option<(u64, Switched)>,
+}
+
+/// The output moved because of a headset. Carries the name of the output now in use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Switched {
+    ToHeadset(String),
+    Back(String),
+}
+
+/// Notices when the output has moved to a headset or back, by looking at the result after every
+/// event. Going by the result and not by what the switcher did also covers a dongle whose output
+/// disappears together with the headset (a guitar being switched off): there Windows moves the
+/// output by itself and the switcher has nothing left to do.
+#[derive(Default)]
+struct SwitchWatch {
+    /// Id of the dongle output in use, while one is.
+    dongle_output: Option<String>,
+}
+
+impl SwitchWatch {
+    /// Take the situation as it is, without reporting anything: at start-up and while paused.
+    fn accept(&mut self, default: Option<&Device>) {
+        self.dongle_output = default.filter(|d| d.is_adapter()).map(|d| d.id.clone());
+    }
+
+    /// `has_headset`: the default output belongs to a dongle with a headset connected.
+    /// `any_headset`: a headset is connected to some dongle.
+    fn observe(&mut self, default: Option<&Device>, devices: &[Device], has_headset: bool, any_headset: bool) -> Option<Switched> {
+        let now = default?;
+        if now.is_adapter() {
+            // A dongle without a headset is not reported: the switcher is about to undo it.
+            if !has_headset || self.dongle_output.as_ref() == Some(&now.id) {
+                return None;
+            }
+            self.dongle_output = Some(now.id.clone());
+            return Some(Switched::ToHeadset(now.name.clone()));
+        }
+        if !any_headset {
+            return self.dongle_output.take().map(|_| Switched::Back(now.name.clone()));
+        }
+        // A normal output although a headset is connected. If the dongle's output is still there,
+        // the user picked this one, which is no news to them. If it is gone, the "disconnected"
+        // is about to follow and will be reported then.
+        if devices.iter().any(|d| Some(&d.id) == self.dongle_output.as_ref()) {
+            self.dongle_output = None;
+        }
+        None
+    }
 }
 
 pub type Shared = Arc<Mutex<Status>>;
@@ -87,6 +138,7 @@ pub struct Core<B: AudioBackend, S: SavedStore> {
     notify: Notify,
     logger: Logger,
     last_connected: BTreeMap<DongleId, bool>,
+    watch: SwitchWatch,
 }
 
 impl<B: AudioBackend, S: SavedStore> Core<B, S> {
@@ -95,7 +147,7 @@ impl<B: AudioBackend, S: SavedStore> Core<B, S> {
         let for_switcher = logger.clone();
         let sw = Switcher::new(backend, store, Box::new(move |m| for_switcher.line(m)));
         lock(&status).running = true;
-        Self { sw, status, notify, logger, last_connected: BTreeMap::new() }
+        Self { sw, status, notify, logger, last_connected: BTreeMap::new(), watch: SwitchWatch::default() }
     }
 
     pub fn logger(&self) -> &Logger {
@@ -105,6 +157,7 @@ impl<B: AudioBackend, S: SavedStore> Core<B, S> {
     /// Call once before the first event.
     pub fn init(&mut self) {
         self.sw.init();
+        self.watch.accept(self.sw.backend().default_render().as_ref());
         self.refresh();
     }
 
@@ -144,7 +197,7 @@ impl<B: AudioBackend, S: SavedStore> Core<B, S> {
         true
     }
 
-    fn refresh(&self) {
+    fn refresh(&mut self) {
         // Ask the audio system first and take the lock afterwards: it can be slow, and the
         // logger needs the same lock.
         let default_output = self.sw.backend().default_render();
@@ -152,8 +205,19 @@ impl<B: AudioBackend, S: SavedStore> Core<B, S> {
         let saved = self.sw.saved().map(str::to_string);
         let paused = !self.sw.enabled();
         let active = self.sw.newest();
+        let switched = if paused {
+            self.watch.accept(default_output.as_ref());
+            None
+        } else {
+            let has_headset = default_output.as_ref().is_some_and(|d| self.sw.has_headset(d));
+            self.watch.observe(default_output.as_ref(), &devices, has_headset, active.is_some())
+        };
         {
             let mut st = lock(&self.status);
+            if let Some(s) = switched {
+                let number = st.switched.as_ref().map_or(1, |(n, _)| n + 1);
+                st.switched = Some((number, s));
+            }
             st.adapter_present = devices.iter().any(|d| d.is_adapter());
             st.active = active;
             st.default_output = default_output;
@@ -317,14 +381,15 @@ mod tests {
         s
     }
 
-    /// A dongle reports, the way the detectors do: its model's state and the dongle's own.
+    /// A dongle reports, the way the detectors do: the dongle's own state, then its model's.
     fn feed(core: &mut Core<Mock, Mem>, kind: DongleKind, connected: bool) -> bool {
         feed_unit(core, DongleId::of(kind), connected)
     }
 
     fn feed_unit(core: &mut Core<Mock, Mem>, id: DongleId, connected: bool) -> bool {
-        core.handle(Event::Headset(id.kind, state(connected)));
-        core.handle(Event::Unit(id, connected))
+        let kind = id.kind;
+        core.handle(Event::Unit(id, connected));
+        core.handle(Event::Headset(kind, state(connected)))
     }
 
     #[test]
@@ -455,5 +520,112 @@ mod tests {
         feed_unit(&mut r.core, DongleId::new(g, "A"), false);
         assert_eq!(r.m.current().as_deref(), Some("tv"));
         assert_eq!(lock(&r.status).active, None);
+    }
+
+    /// The switches reported so far: how many, and the last one.
+    fn switched(r: &Rig) -> (u64, Option<Switched>) {
+        match lock(&r.status).switched.clone() {
+            Some((n, s)) => (n, Some(s)),
+            None => (0, None),
+        }
+    }
+
+    fn to(name: &str) -> Option<Switched> {
+        Some(Switched::ToHeadset(name.into()))
+    }
+
+    fn back(name: &str) -> Option<Switched> {
+        Some(Switched::Back(name.into()))
+    }
+
+    #[test]
+    fn switching_to_a_headset_and_back_is_reported_once_each() {
+        let mut r = rig();
+        r.m.add("ps", true);
+        r.core.handle(Event::DevicesChanged);
+        feed(&mut r.core, DongleKind::PsLink, false);
+        assert_eq!(switched(&r), (0, None));
+        feed(&mut r.core, DongleKind::PsLink, true);
+        assert_eq!(switched(&r), (1, to("ps")));
+        r.core.handle(Event::DefaultChanged); // Windows telling us about our own change
+        feed(&mut r.core, DongleKind::PsLink, true);
+        assert_eq!(switched(&r), (1, to("ps")));
+        feed(&mut r.core, DongleKind::PsLink, false);
+        r.core.handle(Event::DefaultChanged);
+        assert_eq!(switched(&r), (2, back("tv")));
+    }
+
+    #[test]
+    fn moving_between_two_headsets_is_reported() {
+        let mut r = rig();
+        r.m.add_for("ps", Some(DongleKind::PsLink));
+        r.m.add_for("pulse", Some(DongleKind::PsPulse));
+        feed(&mut r.core, DongleKind::PsLink, true);
+        feed(&mut r.core, DongleKind::PsPulse, true);
+        assert_eq!(switched(&r), (2, to("pulse")));
+        feed(&mut r.core, DongleKind::PsPulse, false);
+        assert_eq!(switched(&r), (3, to("ps")));
+    }
+
+    #[test]
+    fn a_dongle_plugged_in_without_a_headset_is_not_reported() {
+        let mut r = rig();
+        r.m.add("ps", true);
+        r.m.windows_sets_default("ps");
+        r.core.handle(Event::DefaultChanged);
+        assert_eq!(r.m.current().as_deref(), Some("tv"));
+        assert_eq!(switched(&r), (0, None));
+    }
+
+    #[test]
+    fn an_output_that_vanishes_with_its_headset_is_reported_as_back() {
+        // A guitar switched off: its output goes first, Windows picks the TV, then the headset's
+        // "disconnected" arrives.
+        let mut r = rig();
+        let g = DongleKind::PdpGuitarPs4;
+        r.m.add_unit("guitar", g, "A");
+        feed_unit(&mut r.core, DongleId::new(g, "A"), true);
+        assert_eq!(switched(&r), (1, to("guitar")));
+        r.m.remove("guitar");
+        r.m.windows_sets_default("tv");
+        r.core.handle(Event::DevicesChanged);
+        r.core.handle(Event::DefaultChanged);
+        feed_unit(&mut r.core, DongleId::new(g, "A"), false);
+        assert_eq!(switched(&r), (2, back("tv")));
+    }
+
+    #[test]
+    fn the_users_own_choice_of_output_is_not_reported() {
+        let mut r = rig();
+        r.m.add("ps", true);
+        feed(&mut r.core, DongleKind::PsLink, true);
+        r.m.windows_sets_default("monitor");
+        r.core.handle(Event::DefaultChanged);
+        feed(&mut r.core, DongleKind::PsLink, false);
+        assert_eq!(switched(&r), (1, to("ps")));
+        r.core.handle(Event::Command(Command::SetReturnDevice("tv".into())));
+        assert_eq!(switched(&r), (1, to("ps")));
+    }
+
+    #[test]
+    fn nothing_is_reported_while_paused_but_the_switch_on_resuming_is() {
+        let mut r = rig();
+        r.m.add("ps", true);
+        r.core.handle(Event::Command(Command::Pause(true)));
+        feed(&mut r.core, DongleKind::PsLink, true);
+        assert_eq!(switched(&r), (0, None));
+        r.core.handle(Event::Command(Command::Pause(false)));
+        assert_eq!(switched(&r), (1, to("ps")));
+    }
+
+    #[test]
+    fn starting_with_the_headset_already_in_use_is_not_reported() {
+        let mut r = rig();
+        r.m.add("ps", true);
+        r.m.windows_sets_default("ps");
+        r.core.init();
+        r.core.handle(Event::Unit(DongleId::of(DongleKind::PsLink), true));
+        assert_eq!(r.m.current().as_deref(), Some("ps"));
+        assert_eq!(switched(&r), (0, None));
     }
 }

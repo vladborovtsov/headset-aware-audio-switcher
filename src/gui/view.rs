@@ -28,6 +28,7 @@ pub enum Action {
     SetAutostart(bool),
     SetStartMinimized(bool),
     SetNotifyOnStart(bool),
+    SetNotifyOnSwitch(bool),
     CheckUpdate,
     InstallUpdate,
     HideToTray,
@@ -41,6 +42,7 @@ pub struct ViewModel<'a> {
     pub autostart: bool,
     pub start_minimized: bool,
     pub notify_on_start: bool,
+    pub notify_on_switch: bool,
     /// An error to show, e.g. when "Start with Windows" could not be changed.
     pub message: Option<&'a str>,
 }
@@ -201,6 +203,10 @@ pub fn show(ui: &mut Ui, vm: &ViewModel) -> Vec<Action> {
         if ui.checkbox(&mut notify, "Notify when started with Windows").changed() {
             actions.push(Action::SetNotifyOnStart(notify));
         }
+        let mut notify = vm.notify_on_switch;
+        if ui.checkbox(&mut notify, "Notify when the output is switched").changed() {
+            actions.push(Action::SetNotifyOnSwitch(notify));
+        }
         if let Some(m) = vm.message {
             ui.colored_label(Color32::from_rgb(200, 60, 50), m);
         }
@@ -276,7 +282,7 @@ mod tests {
     fn harness(status: Status, update: UpdateUi) -> Harness<'static, State> {
         Harness::new_ui_state(
             |ui, st: &mut State| {
-                let vm = ViewModel { status: &st.status, version: "9.9.9", update: &st.update, autostart: st.autostart, start_minimized: false, notify_on_start: false, message: st.message.as_deref() };
+                let vm = ViewModel { status: &st.status, version: "9.9.9", update: &st.update, autostart: st.autostart, start_minimized: false, notify_on_start: false, notify_on_switch: true, message: st.message.as_deref() };
                 let a = show(ui, &vm);
                 st.actions.extend(a);
             },
@@ -380,6 +386,8 @@ mod tests {
         h.run();
         h.get_by_label("Notify when started with Windows").click();
         h.run();
+        h.get_by_label("Notify when the output is switched").click();
+        h.run();
         h.get_by_label("Download and install").click();
         h.run();
         h.get_by_label("Hide to tray").click();
@@ -393,6 +401,7 @@ mod tests {
                 Action::SetAutostart(true),
                 Action::SetStartMinimized(true),
                 Action::SetNotifyOnStart(true),
+                Action::SetNotifyOnSwitch(false),
                 Action::InstallUpdate,
                 Action::HideToTray,
                 Action::Quit
@@ -442,12 +451,14 @@ mod tests {
         }
         let mut h = Harness::builder().with_size(egui::vec2(420.0, 400.0)).build_ui_state(
             |ui, st: &mut State| {
-                let vm = ViewModel { status: &st.status, version: "9.9.9", update: &st.update, autostart: false, start_minimized: false, notify_on_start: false, message: None };
+                let vm = ViewModel { status: &st.status, version: "9.9.9", update: &st.update, autostart: false, start_minimized: false, notify_on_start: false, notify_on_switch: true, message: None };
                 let a = show(ui, &vm);
                 st.actions.extend(a);
             },
             State { status: s, update: UpdateUi::Idle, autostart: false, message: None, actions: vec![] },
         );
+        h.run();
+        h.get_by_label("Log").scroll_to_me();
         h.run();
         h.get_by_label("Log").click(); // expand the log
         h.run();

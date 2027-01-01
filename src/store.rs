@@ -58,29 +58,37 @@ impl SavedStore for FileStore {
     }
 }
 
-/// An on/off setting, kept as a file in the config dir: the file is there when it is on.
+/// An on/off setting, kept as a file in the config dir. The file is there when the setting differs
+/// from its default, so a fresh copy of the program needs no files.
 pub struct Flag {
     path: PathBuf,
+    default_on: bool,
 }
 
 impl Flag {
     /// `<config dir>/start_minimized`: the GUI starts hidden in the tray.
     pub fn start_minimized() -> Self {
-        Self { path: config_dir().join("start_minimized") }
+        Self { path: config_dir().join("start_minimized"), default_on: false }
     }
 
     /// `<config dir>/notify_on_start`: the GUI shows a notification when it was started with
     /// Windows.
     pub fn notify_on_start() -> Self {
-        Self { path: config_dir().join("notify_on_start") }
+        Self { path: config_dir().join("notify_on_start"), default_on: false }
+    }
+
+    /// The GUI shows a notification when the output moves to a headset or back. On by default;
+    /// `<config dir>/no_switch_notification` turns it off.
+    pub fn notify_on_switch() -> Self {
+        Self { path: config_dir().join("no_switch_notification"), default_on: true }
     }
 
     pub fn is_set(&self) -> bool {
-        self.path.exists()
+        self.path.exists() != self.default_on
     }
 
     pub fn set(&self, on: bool) -> std::io::Result<()> {
-        if on {
+        if on != self.default_on {
             if let Some(dir) = self.path.parent() {
                 fs::create_dir_all(dir)?;
             }
@@ -110,7 +118,7 @@ mod tests {
     #[test]
     fn a_flag_can_be_set_and_cleared() {
         let dir = std::env::temp_dir().join(format!("hoas-flag-{}", std::process::id()));
-        let flag = Flag { path: dir.join("sub").join("start_minimized") };
+        let flag = Flag { path: dir.join("sub").join("start_minimized"), default_on: false };
         assert!(!flag.is_set());
         flag.set(false).expect("clearing an unset flag is fine");
         flag.set(true).unwrap();
@@ -118,6 +126,20 @@ mod tests {
         assert!(flag.is_set());
         flag.set(false).unwrap();
         assert!(!flag.is_set());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_flag_that_is_on_by_default_needs_no_file() {
+        let dir = std::env::temp_dir().join(format!("hoas-flag-on-{}", std::process::id()));
+        let flag = Flag { path: dir.join("no_switch_notification"), default_on: true };
+        assert!(flag.is_set());
+        flag.set(true).unwrap();
+        assert!(!flag.path.exists());
+        flag.set(false).unwrap();
+        assert!(!flag.is_set() && flag.path.exists());
+        flag.set(true).unwrap();
+        assert!(flag.is_set() && !flag.path.exists());
         let _ = fs::remove_dir_all(dir);
     }
 
